@@ -22,13 +22,19 @@ builder.Services.ConfigureApplicationCookie(options =>
     options.AccessDeniedPath = "/Account/AccessDenied";
 });
 
-// Client HTTP typé pour OpenRouter (enregistre aussi MistralService)
+// Client HTTP typé pour l'API Mistral (enregistre aussi MistralService)
 builder.Services.AddHttpClient<MistralService>(client =>
 {
-    client.BaseAddress = new Uri("https://openrouter.ai/api/v1/");
+    client.BaseAddress = new Uri("https://api.mistral.ai/");
 });
 
 builder.Services.AddHostedService<ApplicationAnalysisWorker>();
+
+// Apprentissage automatique : préparation des données et analyse
+builder.Services.AddSingleton<DataPreparationService>();
+builder.Services.AddSingleton<MlAnalysisService>();
+
+builder.Services.AddSingleton<Recrutement.Services.CandidateAdvisor>();
 
 // Filtre global : redirige vers le changement de mot de passe si nécessaire
 builder.Services.AddControllersWithViews(options =>
@@ -50,7 +56,7 @@ app.UseRouting();
 app.UseAuthentication();
 app.UseAuthorization();
 
-// Page d'accueil : la liste des candidatures (le projet n'a pas de HomeController)
+// Page d'accueil : la liste des candidatures
 app.MapControllerRoute(
     name: "default",
     pattern: "{controller=Applications}/{action=Index}/{id?}");

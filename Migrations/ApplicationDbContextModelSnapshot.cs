@@ -256,6 +256,15 @@ namespace Recrutement.Migrations
                     b.Property<DateTime?>("AnalyzedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int?>("AptitudeTestScore")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CertificationsCount")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CommunicationScore")
+                        .HasColumnType("int");
+
                     b.Property<string>("CurrentTitle")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
@@ -263,6 +272,10 @@ namespace Recrutement.Migrations
                     b.Property<string>("CvFilePath")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<string>("EducationLevel")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
 
                     b.Property<string>("Email")
                         .IsRequired()
@@ -278,14 +291,27 @@ namespace Recrutement.Migrations
                     b.Property<string>("HrNotes")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("InterviewScore")
+                        .HasColumnType("int");
+
                     b.Property<int>("JobOfferId")
                         .HasColumnType("int");
+
+                    b.Property<string>("JobRole")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.Property<string>("Phone")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("PreviousCompanies")
+                        .HasColumnType("int");
+
                     b.Property<string>("ReviewedById")
                         .HasColumnType("nvarchar(450)");
+
+                    b.Property<int?>("SkillScore")
+                        .HasColumnType("int");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -293,6 +319,12 @@ namespace Recrutement.Migrations
 
                     b.Property<DateTime>("SubmittedAt")
                         .HasColumnType("datetime2");
+
+                    b.Property<int?>("TechnicalTestScore")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("YearsExperience")
+                        .HasColumnType("int");
 
                     b.HasKey("Id");
 
@@ -334,6 +366,10 @@ namespace Recrutement.Migrations
 
                     b.Property<bool>("IsOpen")
                         .HasColumnType("bit");
+
+                    b.Property<string>("JobRole")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
 
                     b.Property<Guid>("PublicToken")
                         .HasColumnType("uniqueidentifier");

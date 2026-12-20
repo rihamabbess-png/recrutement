@@ -7,7 +7,8 @@ public class ApplicationsController(
     ApplicationDbContext db,
     UserManager<ApplicationUser> users,
     IWebHostEnvironment env,
-    MistralService mistral) : Controller
+    MistralService mistral,
+    CandidateAdvisor advisor) : Controller
 {
     // Tableau de bord : meilleurs scores IA en premier
     public async Task<IActionResult> Index(ApplicationStatus? status)
@@ -29,6 +30,8 @@ public class ApplicationsController(
             .Include(a => a.ReviewedBy)
             .FirstOrDefaultAsync(a => a.Id == id);
         if (app is null) return NotFound();
+
+        ViewBag.Insight = advisor.Analyze(app);
         return View(app);
     }
 
@@ -41,6 +44,29 @@ public class ApplicationsController(
         app.Status = status;
         app.HrNotes = hrNotes;
         app.ReviewedById = users.GetUserId(User);
+        await db.SaveChangesAsync();
+        return RedirectToAction(nameof(Details), new { id });
+    }
+
+    // Enregistre les évaluations saisies par le RH (0 à 100)
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveScores(
+        int id,
+        int? skillScore,
+        int? aptitudeTestScore,
+        int? technicalTestScore,
+        int? communicationScore,
+        int? interviewScore)
+    {
+        var app = await db.JobApplications.FindAsync(id);
+        if (app is null) return NotFound();
+
+        app.SkillScore = Clamp(skillScore);
+        app.AptitudeTestScore = Clamp(aptitudeTestScore);
+        app.TechnicalTestScore = Clamp(technicalTestScore);
+        app.CommunicationScore = Clamp(communicationScore);
+        app.InterviewScore = Clamp(interviewScore);
+
         await db.SaveChangesAsync();
         return RedirectToAction(nameof(Details), new { id });
     }
@@ -99,4 +125,6 @@ public class ApplicationsController(
         var path = Path.Combine(env.ContentRootPath, app.CvFilePath);
         return PhysicalFile(path, "application/pdf");
     }
+
+    private static int? Clamp(int? value) => value is null ? null : Math.Clamp(value.Value, 0, 100);
 }

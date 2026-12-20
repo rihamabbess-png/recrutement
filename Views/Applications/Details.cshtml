@@ -1,6 +1,8 @@
 @model JobApplication
 @{
     ViewData["Title"] = "Candidature de " + Model.FullName;
+    var insight = (Recrutement.Services.CandidateInsight)ViewBag.Insight;
+
     string Libelle(ApplicationStatus s) => s switch
     {
         ApplicationStatus.EnAnalyse => "En analyse",
@@ -23,14 +25,52 @@
             <div class="card-body-pad">
                 <h5 class="mb-3">Informations</h5>
                 <p class="mb-1"><strong>Offre :</strong> @Model.JobOffer?.Title</p>
+                <p class="mb-1"><strong>Poste :</strong> @(Model.JobRole ?? "Non défini")</p>
                 <p class="mb-1"><strong>Courriel :</strong> <a href="mailto:@Model.Email">@Model.Email</a></p>
                 <p class="mb-1"><strong>Téléphone :</strong> @(Model.Phone ?? "Non fourni")</p>
                 <p class="mb-1"><strong>Titre actuel :</strong> @Model.CurrentTitle</p>
+                <p class="mb-1"><strong>Années d'expérience :</strong> @(Model.YearsExperience?.ToString() ?? "Non fourni")</p>
+                <p class="mb-1"><strong>Niveau d'études :</strong> @(Model.EducationLevel ?? "Non fourni")</p>
+                <p class="mb-1"><strong>Certifications :</strong> @(Model.CertificationsCount?.ToString() ?? "Non fourni")</p>
+                <p class="mb-1"><strong>Entreprises précédentes :</strong> @(Model.PreviousCompanies?.ToString() ?? "Non fourni")</p>
                 <p class="mb-1"><strong>Salaire attendu :</strong> @Model.ExpectedSalary.ToString("N0") $</p>
                 <p class="mb-1"><strong>Reçue le :</strong> @Model.SubmittedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</p>
                 <p class="mb-3"><strong>Statut :</strong> @Libelle(Model.Status)</p>
 
                 <a asp-action="Cv" asp-route-id="@Model.Id" target="_blank" class="btn btn-outline-secondary btn-sm">Ouvrir le CV</a>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-body-pad">
+                <h5 class="mb-2">Notes du candidat</h5>
+                <p class="text-muted small">Entrez une note de 0 à 100 pour chaque étape.</p>
+                <form asp-action="SaveScores" asp-route-id="@Model.Id" method="post">
+                    @Html.AntiForgeryToken()
+                    <div class="row g-2">
+                        <div class="col-6">
+                            <label class="form-label">Habileté</label>
+                            <input name="skillScore" type="number" min="0" max="100" class="form-control" value="@Model.SkillScore" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label">Test d'aptitude</label>
+                            <input name="aptitudeTestScore" type="number" min="0" max="100" class="form-control" value="@Model.AptitudeTestScore" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label">Test technique</label>
+                            <input name="technicalTestScore" type="number" min="0" max="100" class="form-control" value="@Model.TechnicalTestScore" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label">Communication</label>
+                            <input name="communicationScore" type="number" min="0" max="100" class="form-control" value="@Model.CommunicationScore" />
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label">Entrevue</label>
+                            <input name="interviewScore" type="number" min="0" max="100" class="form-control" value="@Model.InterviewScore" />
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary mt-3">Enregistrer les notes</button>
+                </form>
             </div>
         </div>
 
@@ -61,24 +101,86 @@
     <div class="col-lg-7">
         <div class="card">
             <div class="card-body-pad">
-                <h5 class="mb-3">Évaluation IA</h5>
+                <h5 class="mb-2">Résultats des modèles</h5>
+                <p class="text-muted small mb-3">
+                    Chaque modèle donne son propre avis, calculé à partir des données d'entraînement.
+                    Il ne remplace pas le jugement du recruteur.
+                </p>
+
+                @if (!insight.Ready)
+                {
+                    <p class="text-muted mb-0">
+                        Saisissez d'abord les notes suivantes : @string.Join(", ", insight.Missing).
+                    </p>
+                }
+                else
+                {
+                    @foreach (var m in insight.Models)
+                    {
+                        <div class="border rounded-3 p-3 mb-3">
+                            <div class="text-muted small fw-semibold mb-1">@m.ModelName</div>
+                            <div class="fs-5 fw-semibold mb-1">@m.Headline</div>
+                            <div class="mb-1">@m.Explanation</div>
+                            <div class="small text-muted">@m.Reliability</div>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+
+        @if (insight.Ready)
+        {
+            <div class="card">
+                <div class="card-body-pad">
+                    <h5 class="mb-2">Comparaison note par note</h5>
+                    <p class="text-muted small mb-3">Moyennes des candidats embauchés dans les données.</p>
+                    <div class="table-responsive">
+                        <table class="table table-sm align-middle">
+                            <thead>
+                                <tr>
+                                    <th>Note</th>
+                                    <th>Ce candidat</th>
+                                    <th>Moyenne des embauchés</th>
+                                    <th>Position</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var r in insight.Rows)
+                                {
+                                    <tr>
+                                        <td>@r.Name</td>
+                                        <td><strong>@r.CandidateScore</strong></td>
+                                        <td>@r.HiredAverage.ToString("F0")</td>
+                                        <td>@r.Verdict</td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <div class="card">
+            <div class="card-body-pad">
+                <h5 class="mb-3">Analyse par l'IA (CV)</h5>
 
                 @if (Model.AiError is not null)
                 {
                     <div class="alert alert-danger">
-                        L'analyse a échoué : @Model.AiError
+                        L'analyse n'a pas fonctionné : @Model.AiError
                     </div>
-                    <form asp-action="Analyze" asp-route-id="@Model.Id" method="post" class="d-inline">
+                    <form asp-action="Retry" asp-route-id="@Model.Id" method="post" class="d-inline">
                         @Html.AntiForgeryToken()
                         <button type="submit" class="btn btn-outline-secondary btn-sm">Relancer l'analyse</button>
                     </form>
                 }
                 else if (Model.AiScore is null)
                 {
-                    <p class="text-muted">Pas encore analysée.</p>
+                    <p class="text-muted">Le CV n'a pas encore été analysé.</p>
                     <form asp-action="Analyze" asp-route-id="@Model.Id" method="post">
                         @Html.AntiForgeryToken()
-                        <button type="submit" class="btn btn-primary">Analyser avec l'IA</button>
+                        <button type="submit" class="btn btn-primary">Analyser le CV</button>
                     </form>
                 }
                 else

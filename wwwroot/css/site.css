@@ -1,31 +1,214 @@
-html {
-  font-size: 14px;
+/* ============================================
+   Thème « Recrutement » : pastel et verre
+   ============================================ */
+
+:root {
+    --cream: #FBF7F2;
+    --blush: #F4C7C3;
+    --peach: #F7B99A;
+    --sage: #CFE5D6;
+    --mauve: #B9A3C9;
+    --sky: #BFD9F2;
+    --ink: #2E2A3B;
+    --muted: #8A7F8F;
+    --glass: rgba(255, 255, 255, 0.62);
+    --glass-border: rgba(255, 255, 255, 0.75);
+    --shadow-soft: 0 10px 30px rgba(120, 90, 110, 0.10);
+    --shadow-hover: 0 18px 40px rgba(120, 90, 110, 0.18);
 }
 
-@media (min-width: 768px) {
-  html {
-    font-size: 16px;
-  }
-}
-
-.btn:focus, .btn:active:focus, .btn-link.nav-link:focus, .form-control:focus, .form-check-input:focus {
-  box-shadow: 0 0 0 0.1rem white, 0 0 0 0.25rem #258cfb;
-}
-
-html {
-  position: relative;
-  min-height: 100%;
-}
-
+/* Fond : dégradés doux et formes qui flottent */
 body {
-  margin-bottom: 60px;
+    color: var(--ink);
+    background:
+        radial-gradient(circle at 10% 10%, #F9E3DE 0, transparent 40%),
+        radial-gradient(circle at 90% 20%, #DDEBFA 0, transparent 40%),
+        radial-gradient(circle at 50% 100%, #E4F2E8 0, transparent 45%),
+        var(--cream);
+    background-attachment: fixed;
+    min-height: 100vh;
 }
 
-.form-floating > .form-control-plaintext::placeholder, .form-floating > .form-control::placeholder {
-  color: var(--bs-secondary-color);
-  text-align: end;
+body::before,
+body::after {
+    content: "";
+    position: fixed;
+    width: 55vmax;
+    height: 55vmax;
+    border-radius: 50%;
+    filter: blur(60px);
+    opacity: 0.45;
+    z-index: -1;
+    pointer-events: none;
+    animation: drift 22s ease-in-out infinite alternate;
 }
 
-.form-floating > .form-control-plaintext:focus::placeholder, .form-floating > .form-control:focus::placeholder {
-  text-align: start;
+body::before {
+    background: radial-gradient(circle, #F7B99A, transparent 65%);
+    top: -18vmax;
+    right: -15vmax;
+}
+
+body::after {
+    background: radial-gradient(circle, #BFD9F2, transparent 65%);
+    bottom: -20vmax;
+    left: -15vmax;
+    animation-delay: -10s;
+}
+
+@keyframes drift {
+    from { transform: translate(0, 0) scale(1); }
+    to   { transform: translate(6vmax, 4vmax) scale(1.12); }
+}
+
+@keyframes rise {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: none; }
+}
+
+/* Cartes en verre */
+.card {
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(14px) saturate(140%);
+    backdrop-filter: blur(14px) saturate(140%);
+    border: 1px solid var(--glass-border);
+    border-radius: 22px;
+    box-shadow: var(--shadow-soft);
+    transition: transform 0.25s ease, box-shadow 0.25s ease;
+    animation: rise 0.6s ease both;
+}
+
+.card:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-hover);
+}
+
+.card-body-pad {
+    padding: 1.5rem 1.6rem;
+}
+
+/* Titres */
+.page-title h2 {
+    font-weight: 800;
+    letter-spacing: -0.02em;
+    background: linear-gradient(90deg, #2E2A3B, #7B5E8B 50%, #D98A7A);
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+}
+
+h5 {
+    font-weight: 700;
+    color: var(--ink);
+}
+
+.text-muted {
+    color: var(--muted) !important;
+}
+
+/* Boutons */
+.btn {
+    border-radius: 14px;
+    transition: transform 0.2s ease, box-shadow 0.2s ease, filter 0.2s ease;
+}
+
+.btn-primary {
+    border: none;
+    font-weight: 700;
+    background: linear-gradient(135deg, #F4A38A, #D98AA0 55%, #9FB7E8);
+    box-shadow: 0 8px 20px rgba(217, 138, 160, 0.35);
+}
+
+.btn-primary:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 12px 26px rgba(217, 138, 160, 0.45);
+    filter: saturate(1.1);
+}
+
+.btn-outline-secondary {
+    color: #5E4B6B;
+    border-color: rgba(123, 94, 139, 0.35);
+    background: rgba(255, 255, 255, 0.5);
+}
+
+.btn-outline-secondary:hover {
+    color: var(--ink);
+    background: #fff;
+    transform: translateY(-1px);
+}
+
+/* Champs de saisie */
+.form-control,
+.form-select {
+    border-radius: 14px;
+    border: 1px solid rgba(123, 94, 139, 0.18);
+    background: rgba(255, 255, 255, 0.75);
+    padding: 0.65rem 0.9rem;
+    transition: box-shadow 0.2s ease, border-color 0.2s ease, background 0.2s ease;
+}
+
+.form-control:focus,
+.form-select:focus {
+    border-color: var(--mauve);
+    background: #fff;
+    box-shadow: 0 0 0 4px rgba(185, 163, 201, 0.25);
+}
+
+.form-label {
+    font-weight: 600;
+    color: #6B5B73;
+    font-size: 0.9rem;
+}
+
+/* Tableaux */
+.table {
+    --bs-table-bg: transparent;
+}
+
+.table thead th {
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: #9A8AA3;
+    border-bottom: 1px solid rgba(123, 94, 139, 0.15);
+}
+
+.table tbody tr {
+    transition: background 0.2s ease;
+}
+
+.table tbody tr:hover {
+    background: rgba(247, 185, 154, 0.14);
+}
+
+/* Badges et alertes */
+.badge {
+    border-radius: 999px;
+    padding: 0.45em 0.8em;
+    font-weight: 600;
+}
+
+.alert {
+    border: none;
+    border-radius: 16px;
+}
+
+/* Sections repliables */
+details summary {
+    list-style: none;
+    transition: background 0.2s ease;
+}
+
+details summary:hover {
+    background: rgba(247, 185, 154, 0.12);
+}
+
+/* Respect des personnes sensibles aux animations */
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation: none !important;
+        transition: none !important;
+    }
 }

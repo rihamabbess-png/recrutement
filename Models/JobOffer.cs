@@ -22,6 +22,10 @@ public class JobOffer
     [Required(ErrorMessage = "Les critères sont requis.")]
     public string Requirements { get; set; } = string.Empty;
 
+    // Poste utilisé par l'analyse ML (choisi par le recruteur à la création)
+    [StringLength(50)]
+    public string? JobRole { get; set; }
+
     [Column(TypeName = "decimal(18,2)")]
     public decimal BudgetMin { get; set; }
 

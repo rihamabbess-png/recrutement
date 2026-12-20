@@ -63,6 +63,11 @@ public class PublicController(ApplicationDbContext db, IWebHostEnvironment env) 
             Phone = model.Phone,
             CurrentTitle = model.CurrentTitle,
             ExpectedSalary = model.ExpectedSalary,
+            YearsExperience = model.YearsExperience,
+            JobRole = offer.JobRole,
+            EducationLevel = model.EducationLevel,
+            CertificationsCount = model.CertificationsCount,
+            PreviousCompanies = model.PreviousCompanies,
             CvFilePath = Path.Combine("App_Data", "cvs", fileName),
             Status = ApplicationStatus.EnAnalyse
         });

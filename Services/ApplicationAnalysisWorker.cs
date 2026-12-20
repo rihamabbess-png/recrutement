@@ -41,7 +41,7 @@ public class ApplicationAnalysisWorker(
             .Include(a => a.JobOffer)
             .Where(a => a.AnalyzedAt == null && a.AiError == null)
             .OrderBy(a => a.SubmittedAt)
-            .Take(5)
+            .Take(1) // une seule à la fois, pour respecter les limites de l'API
             .ToListAsync(ct);
 
         foreach (var app in pending)

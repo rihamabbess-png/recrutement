@@ -1,0 +1,118 @@
+@model Recrutement.ViewComponents.NotificationsModel
+@using System.Globalization
+@{
+    var fr = new CultureInfo("fr-CA");
+}
+
+<style>
+    .notif-menu {
+        width: 360px;
+        max-width: calc(100vw - 32px);
+        padding: 10px;
+        border: none;
+        border-radius: 22px;
+        box-shadow: 0 24px 60px rgba(30, 40, 90, 0.18);
+    }
+    .notif-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 6px 10px 12px;
+    }
+    .notif-item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        padding: 10px;
+        border-radius: 16px;
+        color: #3A3355;
+        text-decoration: none;
+    }
+    .notif-item:hover {
+        background: #F8F4FD;
+        color: #3A3355;
+    }
+    .notif-icon {
+        width: 40px;
+        height: 40px;
+        flex: 0 0 40px;
+        border-radius: 14px;
+        display: grid;
+        place-items: center;
+        background: #EFE8FD;
+        color: #8A4FE0;
+    }
+    .notif-new {
+        width: 8px;
+        height: 8px;
+        flex: 0 0 8px;
+        border-radius: 50%;
+        background: #E8548C;
+    }
+    .notif-empty {
+        padding: 16px 10px;
+        color: #8E88A6;
+        font-size: 0.9rem;
+    }
+    .notif-foot {
+        margin: 0;
+        padding: 8px 4px 2px;
+    }
+    .count-badge {
+        position: absolute;
+        top: -3px;
+        right: -3px;
+        min-width: 20px;
+        height: 20px;
+        padding: 0 6px;
+        border-radius: 999px;
+        background: #E8548C;
+        color: #fff;
+        font-size: 0.7rem;
+        font-weight: 800;
+        display: grid;
+        place-items: center;
+        box-shadow: 0 0 0 2px #fff;
+    }
+</style>
+
+<div class="dropdown">
+    <button class="icon-btn" type="button" data-bs-toggle="dropdown" aria-expanded="false" title="Notifications">
+        <i class="bi bi-bell"></i>
+        @if (Model.Unread > 0)
+        {
+            <span class="count-badge">@(Model.Unread > 9 ? "9+" : Model.Unread.ToString())</span>
+        }
+    </button>
+
+    <div class="dropdown-menu dropdown-menu-end notif-menu">
+        <div class="notif-head">
+            <strong>Notifications</strong>
+            <span class="small text-muted">@Model.Unread nouvelle(s)</span>
+        </div>
+
+        @if (Model.Items.Count == 0)
+        {
+            <div class="notif-empty">Aucune candidature pour le moment.</div>
+        }
+
+        @foreach (var n in Model.Items)
+        {
+            <a class="notif-item" asp-controller="Applications" asp-action="Details" asp-route-id="@n.Id">
+                <span class="notif-icon"><i class="bi bi-person-plus"></i></span>
+                <span class="flex-grow-1" style="min-width:0;">
+                    <span class="d-block fw-semibold">Nouvelle candidature : @n.FullName</span>
+                    <span class="d-block small text-muted">@n.Role · @n.SubmittedAt.ToString("d MMM yyyy HH:mm", fr)</span>
+                </span>
+                @if (n.IsNew)
+                {
+                    <span class="notif-new" title="Non lue"></span>
+                }
+            </a>
+        }
+
+        <form class="notif-foot" asp-controller="Notifications" asp-action="MarkAllRead" method="post">
+            <button class="btn btn-outline-secondary btn-sm w-100" type="submit">Tout marquer comme lu</button>
+        </form>
+    </div>
+</div>

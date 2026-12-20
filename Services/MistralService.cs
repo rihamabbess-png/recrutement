@@ -25,9 +25,9 @@ public class MistralService(HttpClient http, IConfiguration config)
 
     public async Task<AiEvaluation> EvaluateAsync(JobOffer offer, JobApplication app, string cvText, CancellationToken ct)
     {
-        var apiKey = config["OpenRouter:ApiKey"];
+        var apiKey = config["Mistral:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey))
-            throw new InvalidOperationException("Clé OpenRouter absente (OpenRouter:ApiKey).");
+            throw new InvalidOperationException("Clé Mistral absente (Mistral:ApiKey).");
 
         var userPrompt = $"""
             OFFRE : {offer.Title}
@@ -42,11 +42,11 @@ public class MistralService(HttpClient http, IConfiguration config)
             {Truncate(cvText, 12000)}
             """;
 
-        var request = new HttpRequestMessage(HttpMethod.Post, "chat/completions")
+        var request = new HttpRequestMessage(HttpMethod.Post, "v1/chat/completions")
         {
             Content = JsonContent.Create(new
             {
-                model = config["OpenRouter:Model"] ?? "mistralai/mistral-small-2603",
+                model = config["Mistral:Model"] ?? "mistral-small-latest",
                 temperature = 0.2,
                 response_format = new { type = "json_object" },
                 messages = new object[]
@@ -58,25 +58,23 @@ public class MistralService(HttpClient http, IConfiguration config)
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
         request.Headers.UserAgent.ParseAdd("RecrutementApp/1.0");
-        request.Headers.Add("HTTP-Referer", "http://localhost:5155");
-        request.Headers.Add("X-Title", "Recrutement");
         request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
 
         using var response = await http.SendAsync(request, ct);
         var body = await response.Content.ReadAsStringAsync(ct);
 
         if (!response.IsSuccessStatusCode)
-            throw new InvalidOperationException($"OpenRouter {(int)response.StatusCode} : {body}");
+            throw new InvalidOperationException($"Mistral {(int)response.StatusCode} : {body}");
 
         using var doc = JsonDocument.Parse(body);
         var content = doc.RootElement
             .GetProperty("choices")[0]
             .GetProperty("message")
             .GetProperty("content")
-            .GetString() ?? throw new InvalidOperationException("Réponse vide de OpenRouter.");
+            .GetString() ?? throw new InvalidOperationException("Réponse vide de Mistral.");
 
         var result = JsonSerializer.Deserialize<AiEvaluation>(content)
-            ?? throw new InvalidOperationException("Réponse JSON invalide.");
+            ?? throw new InvalidOperationException("Réponse JSON invalide de Mistral.");
 
         return result with { Score = Math.Clamp(result.Score, 0, 100) };
     }

@@ -1,7 +1,18 @@
+@using Microsoft.AspNetCore.Mvc.Rendering
 @model Recrutement.ViewModels.ApplyViewModel
 @{
     ViewData["Title"] = "Postuler";
     var offer = (Recrutement.Models.JobOffer)ViewBag.Offer;
+
+    var educationItems = new List<SelectListItem>
+    {
+        new SelectListItem("Choisir...", ""),
+        new SelectListItem("Secondaire", "High School"),
+        new SelectListItem("Diplôme professionnel ou collégial", "Diploma"),
+        new SelectListItem("Baccalauréat", "Bachelors"),
+        new SelectListItem("Maîtrise", "Masters"),
+        new SelectListItem("Doctorat", "PhD")
+    };
 }
 
 <div class="page-title">
@@ -44,6 +55,26 @@
                     <label asp-for="CurrentTitle" class="form-label">Titre actuel</label>
                     <input asp-for="CurrentTitle" class="form-control" />
                     <span asp-validation-for="CurrentTitle" class="text-danger"></span>
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="YearsExperience" class="form-label">Années d'expérience</label>
+                    <input asp-for="YearsExperience" type="number" min="0" max="50" class="form-control" />
+                    <span asp-validation-for="YearsExperience" class="text-danger"></span>
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="EducationLevel" class="form-label">Niveau d'études</label>
+                    <select asp-for="EducationLevel" asp-items="educationItems" class="form-select"></select>
+                    <span asp-validation-for="EducationLevel" class="text-danger"></span>
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="CertificationsCount" class="form-label">Nombre de certifications</label>
+                    <input asp-for="CertificationsCount" type="number" min="0" max="20" class="form-control" />
+                    <span asp-validation-for="CertificationsCount" class="text-danger"></span>
+                </div>
+                <div class="col-md-6">
+                    <label asp-for="PreviousCompanies" class="form-label">Nombre d'entreprises précédentes</label>
+                    <input asp-for="PreviousCompanies" type="number" min="0" max="30" class="form-control" />
+                    <span asp-validation-for="PreviousCompanies" class="text-danger"></span>
                 </div>
                 <div class="col-md-6">
                     <label asp-for="ExpectedSalary" class="form-label">Salaire attendu ($)</label>

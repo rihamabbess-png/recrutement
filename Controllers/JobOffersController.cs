@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Mvc.Rendering;
+using Recrutement.ML;
+
 namespace Recrutement.Controllers;
 
 [Authorize(Roles = "Admin,RH")]
@@ -20,15 +23,26 @@ public class JobOffersController(ApplicationDbContext db, UserManager<Applicatio
         return View(offer);
     }
 
-    public IActionResult Create() => View();
+    public IActionResult Create()
+    {
+        SetRoles();
+        return View();
+    }
 
     [HttpPost, ValidateAntiForgeryToken]
-    public async Task<IActionResult> Create([Bind("Title,Description,Requirements,BudgetMin,BudgetMax,ClosesAt")] JobOffer offer)
+    public async Task<IActionResult> Create([Bind("Title,Description,Requirements,JobRole,BudgetMin,BudgetMax,ClosesAt")] JobOffer offer)
     {
+        if (string.IsNullOrWhiteSpace(offer.JobRole) || !FeatureBuilder.Roles.Contains(offer.JobRole))
+            ModelState.AddModelError(nameof(offer.JobRole), "Choisissez un poste dans la liste.");
+
         if (offer.BudgetMax < offer.BudgetMin)
             ModelState.AddModelError(nameof(offer.BudgetMax), "Le budget maximum doit être égal ou supérieur au minimum.");
 
-        if (!ModelState.IsValid) return View(offer);
+        if (!ModelState.IsValid)
+        {
+            SetRoles();
+            return View(offer);
+        }
 
         offer.CreatedById = users.GetUserId(User)!;
         db.JobOffers.Add(offer);
@@ -46,4 +60,7 @@ public class JobOffersController(ApplicationDbContext db, UserManager<Applicatio
         await db.SaveChangesAsync();
         return RedirectToAction(nameof(Details), new { id });
     }
+
+    private void SetRoles()
+        => ViewBag.Roles = FeatureBuilder.Roles.Select(r => new SelectListItem(r, r)).ToList();
 }

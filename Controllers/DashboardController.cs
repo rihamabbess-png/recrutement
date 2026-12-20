@@ -1,83 +1,308 @@
 using System.Globalization;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Recrutement.Data;
+using Recrutement.Models;
 
 namespace Recrutement.Controllers;
 
 [Authorize(Roles = "Admin,RH")]
 public class DashboardController(ApplicationDbContext db) : Controller
 {
+    private static readonly CultureInfo Fr = new("fr-CA");
+
     public async Task<IActionResult> Index()
     {
-        var apps = db.JobApplications.AsNoTracking();
+        var today = DateTime.Today;
 
-        var byStatus = await apps
-            .GroupBy(a => a.Status)
-            .Select(g => new { Status = g.Key, Count = g.Count() })
+        var apps = await db.JobApplications
+            .AsNoTracking()
+            .Select(a => new
+            {
+                a.Id,
+                a.FullName,
+                a.Status,
+                a.SubmittedAt,
+                a.JobRole,
+                a.EducationLevel,
+                a.YearsExperience,
+                a.ExpectedSalary,
+                a.SkillScore,
+                a.AptitudeTestScore,
+                a.TechnicalTestScore,
+                a.CommunicationScore,
+                a.InterviewScore,
+                OfferTitle = a.JobOffer != null ? a.JobOffer.Title : null
+            })
             .ToListAsync();
-
-        var statusMap = Enum.GetValues<ApplicationStatus>()
-            .ToDictionary(s => s, s => byStatus.FirstOrDefault(x => x.Status == s)?.Count ?? 0);
 
         var offers = await db.JobOffers
             .AsNoTracking()
             .Select(o => new
             {
+                o.Id,
                 o.Title,
-                Total = o.Applications.Count(),
-                Retained = o.Applications.Count(a => a.Status == ApplicationStatus.Retenue),
-                Rejected = o.Applications.Count(a => a.Status == ApplicationStatus.Refusee)
+                o.IsOpen,
+                Count = o.Applications.Count(),
+                Retained = o.Applications.Count(a => a.Status == ApplicationStatus.Retenue)
             })
-            .OrderByDescending(o => o.Total)
             .ToListAsync();
 
-        // Données légères, chargées une fois pour les graphiques par mois, score et budget
-        var rows = await apps
-            .Select(a => new { a.SubmittedAt, a.AiScore, a.AiBudgetFit })
-            .ToListAsync();
+        // ---- Chiffres clés ----
+        int total = apps.Count;
+        int openOffers = offers.Count(o => o.IsOpen);
+        int hired = apps.Count(a => a.Status == ApplicationStatus.Retenue);
+        int interviews = apps.Count(a => a.Status == ApplicationStatus.Entrevue || a.Status == ApplicationStatus.Retenue);
+        int analysed = apps.Count(a => a.Status == ApplicationStatus.Analysee
+                                    || a.Status == ApplicationStatus.Entrevue
+                                    || a.Status == ApplicationStatus.Retenue);
+        int pending = apps.Count(a => a.Status == ApplicationStatus.EnAnalyse);
 
-        // Six derniers mois, avec les mois vides à zéro
-        var since = DateTime.UtcNow.AddMonths(-5);
-        var sinceMonth = new DateTime(since.Year, since.Month, 1);
-        var culture = new CultureInfo("fr-CA");
+        int hireRate = Pct(hired, total);
+        int analysedRate = Pct(analysed, total);
+        int interviewRate = Pct(interviews, total);
 
-        var byMonth = Enumerable.Range(0, 6)
-            .Select(i => sinceMonth.AddMonths(i))
-            .Select(m => new MonthStat(
-                m.ToString("MMM yyyy", culture),
-                rows.Count(r => r.SubmittedAt.Year == m.Year && r.SubmittedAt.Month == m.Month)))
+        // ---- Tendance : 30 derniers jours contre les 30 précédents ----
+        int last30 = apps.Count(a => a.SubmittedAt >= today.AddDays(-29));
+        int prev30 = apps.Count(a => a.SubmittedAt >= today.AddDays(-59) && a.SubmittedAt < today.AddDays(-29));
+        int trendPct = prev30 == 0 ? (last30 > 0 ? 100 : 0) : (int)Math.Round(100.0 * (last30 - prev30) / prev30);
+        string trend = (trendPct >= 0 ? "+" : "") + trendPct + " %";
+
+        // ---- Évolution : 30 jours et 12 mois ----
+        var days = Enumerable.Range(0, 30).Select(i => today.AddDays(i - 29)).ToList();
+        var dayLabels = days.Select(d => d.ToString("d MMM", Fr)).ToList();
+        var dayCounts = days.Select(d => apps.Count(a => a.SubmittedAt.Date == d)).ToList();
+
+        var firstMonth = new DateTime(today.Year, today.Month, 1);
+        var months = Enumerable.Range(0, 12).Select(i => firstMonth.AddMonths(i - 11)).ToList();
+        var monthLabels = months.Select(m => m.ToString("MMM yy", Fr)).ToList();
+        var monthCounts = months.Select(m => apps.Count(a => a.SubmittedAt.Year == m.Year && a.SubmittedAt.Month == m.Month)).ToList();
+
+        // ---- Entonnoir ----
+        var funnelLabels = new List<string> { "Reçues", "Analysées", "En entrevue", "Retenues" };
+        var funnelCounts = new List<int> { total, analysed, interviews, hired };
+
+        // ---- Statuts ----
+        var statusOrder = new[]
+        {
+            ApplicationStatus.EnAnalyse,
+            ApplicationStatus.Analysee,
+            ApplicationStatus.Entrevue,
+            ApplicationStatus.Retenue,
+            ApplicationStatus.Refusee
+        };
+        var statusLabels = statusOrder.Select(s => Describe(s).Label).ToList();
+        var statusCounts = statusOrder.Select(s => apps.Count(a => a.Status == s)).ToList();
+        var statusColors = new List<string> { "#F59E5B", "#5B8DEF", "#8A4FE0", "#17A36B", "#E8548C" };
+
+        // ---- Profil moyen : tous les candidats contre les retenus ----
+        var radarLabels = new List<string> { "Habileté", "Test d'aptitude", "Test technique", "Communication", "Entrevue" };
+        var retainedApps = apps.Where(a => a.Status == ApplicationStatus.Retenue).ToList();
+
+        double?[] allAvg =
+        {
+            Avg(apps.Select(a => (double?)a.SkillScore)),
+            Avg(apps.Select(a => (double?)a.AptitudeTestScore)),
+            Avg(apps.Select(a => (double?)a.TechnicalTestScore)),
+            Avg(apps.Select(a => (double?)a.CommunicationScore)),
+            Avg(apps.Select(a => (double?)a.InterviewScore))
+        };
+        double?[] hiredAvg =
+        {
+            Avg(retainedApps.Select(a => (double?)a.SkillScore)),
+            Avg(retainedApps.Select(a => (double?)a.AptitudeTestScore)),
+            Avg(retainedApps.Select(a => (double?)a.TechnicalTestScore)),
+            Avg(retainedApps.Select(a => (double?)a.CommunicationScore)),
+            Avg(retainedApps.Select(a => (double?)a.InterviewScore))
+        };
+        var radarAll = allAvg.Select(v => v ?? 0).ToList();
+        var radarHired = hiredAvg.Select(v => v ?? 0).ToList();
+
+        // ---- Postes demandés ----
+        var roles = apps
+            .GroupBy(a => string.IsNullOrWhiteSpace(a.JobRole) ? "Non précisé" : a.JobRole!)
+            .OrderByDescending(g => g.Count())
+            .Take(6)
+            .ToList();
+        var roleLabels = roles.Select(g => g.Key).ToList();
+        var roleCounts = roles.Select(g => g.Count()).ToList();
+
+        // ---- Salaires demandés (par mois) ----
+        var salaryBands = new (string Label, decimal Min, decimal Max)[]
+        {
+            ("Moins de 2 000 $", 0m, 1999.99m),
+            ("2 000 à 3 499 $", 2000m, 3499.99m),
+            ("3 500 à 4 999 $", 3500m, 4999.99m),
+            ("5 000 à 6 999 $", 5000m, 6999.99m),
+            ("7 000 $ et plus", 7000m, decimal.MaxValue)
+        };
+        var salaryLabels = salaryBands.Select(b => b.Label).ToList();
+        var salaryCounts = salaryBands
+            .Select(b => apps.Count(a => a.ExpectedSalary >= b.Min && a.ExpectedSalary <= b.Max))
+            .ToList();
+        string avgSalary = total == 0 ? "0" : apps.Average(a => (double)a.ExpectedSalary).ToString("N0", Fr);
+
+        // ---- Niveau d'études ----
+        var eduMap = new (string Key, string Label)[]
+        {
+            ("High School", "Secondaire"),
+            ("Diploma", "Diplôme prof. ou collégial"),
+            ("Bachelors", "Baccalauréat"),
+            ("Masters", "Maîtrise"),
+            ("PhD", "Doctorat")
+        };
+        var eduLabels = eduMap.Select(e => e.Label).ToList();
+        var eduCounts = eduMap.Select(e => apps.Count(a => a.EducationLevel == e.Key)).ToList();
+
+        // ---- Années d'expérience ----
+        var expBands = new (string Label, int Min, int Max)[]
+        {
+            ("0 à 2 ans", 0, 2),
+            ("3 à 5 ans", 3, 5),
+            ("6 à 10 ans", 6, 10),
+            ("11 ans et plus", 11, 999)
+        };
+        var expLabels = expBands.Select(b => b.Label).ToList();
+        var expCounts = expBands
+            .Select(b => apps.Count(a => (a.YearsExperience ?? 0) >= b.Min && (a.YearsExperience ?? 0) <= b.Max))
             .ToList();
 
-        // Distribution des scores IA par tranche de 20 points
-        var scores = rows.Where(r => r.AiScore is not null).Select(r => r.AiScore!.Value).ToList();
-        var bands = new (string Label, int Min, int Max)[]
-        {
-            ("0-19", 0, 19), ("20-39", 20, 39), ("40-59", 40, 59), ("60-79", 60, 79), ("80-100", 80, 100)
-        };
-        var scoreBuckets = bands
-            .Select(b => new ScoreBucket(b.Label, scores.Count(s => s >= b.Min && s <= b.Max)))
+        // ---- Offres ----
+        var offerRows = offers
+            .OrderByDescending(o => o.Count)
+            .ThenBy(o => o.Title)
+            .Take(5)
+            .Select(o => new OfferRow(o.Id, o.Title, o.IsOpen, o.Count, o.Retained, Pct(o.Count, total)))
             .ToList();
 
-        var model = new DashboardViewModel
-        {
-            TotalApplications = statusMap.Values.Sum(),
-            OpenOffers = await db.JobOffers.CountAsync(o => o.IsOpen),
-            Retained = statusMap[ApplicationStatus.Retenue],
-            Rejected = statusMap[ApplicationStatus.Refusee],
-            InInterview = statusMap[ApplicationStatus.Entrevue],
-            PendingAnalysis = statusMap[ApplicationStatus.EnAnalyse],
-            ByStatus = statusMap,
-            ByOffer = offers.Select(o => new OfferStat(o.Title, o.Total, o.Retained, o.Rejected)).ToList(),
-            Recent = await apps.Include(a => a.JobOffer)
-                .OrderByDescending(a => a.SubmittedAt)
-                .Take(6)
-                .ToListAsync(),
-            ByMonth = byMonth,
-            ScoreBuckets = scoreBuckets,
-            BudgetFitYes = rows.Count(r => r.AiBudgetFit == true),
-            BudgetFitNo = rows.Count(r => r.AiBudgetFit == false),
-            BudgetUnknown = rows.Count(r => r.AiBudgetFit == null),
-            AverageScore = scores.Count == 0 ? null : Math.Round(scores.Average(), 1)
-        };
+        // ---- Dernières candidatures ----
+        var recent = apps
+            .OrderByDescending(a => a.SubmittedAt)
+            .Take(6)
+            .Select(a =>
+            {
+                var d = Describe(a.Status);
+                return new AppRow(a.Id, a.FullName, a.JobRole ?? "", a.OfferTitle ?? "", d.Label, d.Css, a.SubmittedAt);
+            })
+            .ToList();
 
-        return View(model);
+        // ---- Points à retenir, en langage simple ----
+        var insights = new List<Insight>();
+        if (total == 0)
+        {
+            insights.Add(new Insight("bi-info-circle", "Pas encore de données",
+                "Aucune candidature reçue. Les graphiques se rempliront dès la première candidature.", "info"));
+        }
+        else
+        {
+            if (pending > 0)
+            {
+                insights.Add(new Insight("bi-hourglass-split", "Candidatures à traiter",
+                    $"{pending} candidature(s) attendent une analyse, soit {Pct(pending, total)} % du total.", "warn"));
+            }
+
+            insights.Add(new Insight("bi-trophy", "Taux d'embauche",
+                $"{hired} candidat(s) retenu(s) sur {total}, soit {hireRate} %.", "good"));
+
+            var top = roles.FirstOrDefault();
+            if (top != null)
+            {
+                insights.Add(new Insight("bi-briefcase", "Poste le plus demandé",
+                    $"{top.Key} : {top.Count()} candidature(s), soit {Pct(top.Count(), total)} % du total.", "info"));
+            }
+
+            if (hiredAvg[4] is double hi && allAvg[4] is double al)
+            {
+                insights.Add(new Insight("bi-chat-square-text", "Entrevue",
+                    $"Les retenus ont {hi.ToString("0.0", Fr)} points sur 100 à l'entrevue, contre {al.ToString("0.0", Fr)} pour l'ensemble des candidats.", "good"));
+            }
+        }
+
+        if (openOffers == 0)
+        {
+            insights.Add(new Insight("bi-exclamation-triangle", "Aucune offre ouverte",
+                "Publiez une offre pour recevoir de nouvelles candidatures.", "warn"));
+        }
+
+        var vm = new DashboardViewModel(
+            total, openOffers, offers.Count, hired, pending, interviews,
+            hireRate, analysedRate, interviewRate,
+            last30, trend, trendPct >= 0, avgSalary,
+            dayLabels, dayCounts,
+            monthLabels, monthCounts,
+            funnelLabels, funnelCounts,
+            statusLabels, statusCounts, statusColors,
+            radarLabels, radarAll, radarHired,
+            roleLabels, roleCounts,
+            salaryLabels, salaryCounts,
+            eduLabels, eduCounts,
+            expLabels, expCounts,
+            offerRows, recent, insights.Take(4).ToList());
+
+        return View(vm);
     }
+
+    private static int Pct(int part, int whole) =>
+        whole == 0 ? 0 : (int)Math.Round(100.0 * part / whole);
+
+    private static double? Avg(IEnumerable<double?> values)
+    {
+        var list = values.Where(v => v.HasValue).Select(v => v!.Value).ToList();
+        return list.Count == 0 ? null : Math.Round(list.Average(), 1);
+    }
+
+    private static (string Label, string Css) Describe(ApplicationStatus s) => s switch
+    {
+        ApplicationStatus.EnAnalyse => ("En analyse", "bg-warning-subtle"),
+        ApplicationStatus.Analysee => ("Analysée", "bg-info-subtle"),
+        ApplicationStatus.Entrevue => ("En entrevue", "bg-primary-subtle"),
+        ApplicationStatus.Retenue => ("Retenue", "bg-success-subtle"),
+        ApplicationStatus.Refusee => ("Refusée", "bg-danger-subtle"),
+        _ => (s.ToString(), "bg-secondary-subtle")
+    };
 }
+
+public record DashboardViewModel(
+    int Total,
+    int OpenOffers,
+    int OffersTotal,
+    int Hired,
+    int Pending,
+    int Interviews,
+    int HireRate,
+    int AnalysedRate,
+    int InterviewRate,
+    int Last30,
+    string Trend,
+    bool TrendUp,
+    string AvgSalary,
+    IReadOnlyList<string> DayLabels,
+    IReadOnlyList<int> DayCounts,
+    IReadOnlyList<string> MonthLabels,
+    IReadOnlyList<int> MonthCounts,
+    IReadOnlyList<string> FunnelLabels,
+    IReadOnlyList<int> FunnelCounts,
+    IReadOnlyList<string> StatusLabels,
+    IReadOnlyList<int> StatusCounts,
+    IReadOnlyList<string> StatusColors,
+    IReadOnlyList<string> RadarLabels,
+    IReadOnlyList<double> RadarCandidates,
+    IReadOnlyList<double> RadarHired,
+    IReadOnlyList<string> RoleLabels,
+    IReadOnlyList<int> RoleCounts,
+    IReadOnlyList<string> SalaryLabels,
+    IReadOnlyList<int> SalaryCounts,
+    IReadOnlyList<string> EduLabels,
+    IReadOnlyList<int> EduCounts,
+    IReadOnlyList<string> ExpLabels,
+    IReadOnlyList<int> ExpCounts,
+    IReadOnlyList<OfferRow> Offers,
+    IReadOnlyList<AppRow> Recent,
+    IReadOnlyList<Insight> Insights);
+
+public record OfferRow(int Id, string Title, bool IsOpen, int Count, int Retained, int SharePct);
+
+public record AppRow(int Id, string FullName, string Role, string Offer, string StatusLabel, string StatusCss, DateTime SubmittedAt);
+
+public record Insight(string Icon, string Title, string Text, string Tone);

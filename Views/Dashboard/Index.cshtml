@@ -1,396 +1,843 @@
-@model Recrutement.ViewModels.DashboardViewModel
+@model Recrutement.Controllers.DashboardViewModel
+@using System.Text.Json
+@using System.Globalization
 @{
     ViewData["Title"] = "Tableau de bord";
-
-    var autres = Math.Max(0, Model.TotalApplications - Model.Retained - Model.Rejected);
-
-    var chartData = new
-    {
-        status = new
-        {
-            labels = Model.ByStatus.Keys.Select(Libelle).ToArray(),
-            values = Model.ByStatus.Values.ToArray(),
-            colors = Model.ByStatus.Keys.Select(Couleur).ToArray()
-        },
-        rates = new { retenues = Model.Retained, refusees = Model.Rejected, encours = autres },
-        months = new
-        {
-            labels = Model.ByMonth.Select(m => m.Label).ToArray(),
-            values = Model.ByMonth.Select(m => m.Count).ToArray()
-        },
-        offers = new
-        {
-            labels = Model.ByOffer.Select(o => o.Title).ToArray(),
-            total = Model.ByOffer.Select(o => o.Applications).ToArray(),
-            retained = Model.ByOffer.Select(o => o.Retained).ToArray(),
-            rejected = Model.ByOffer.Select(o => o.Rejected).ToArray(),
-            other = Model.ByOffer.Select(o => Math.Max(0, o.Applications - o.Retained - o.Rejected)).ToArray()
-        },
-        scores = new
-        {
-            labels = Model.ScoreBuckets.Select(b => b.Label).ToArray(),
-            values = Model.ScoreBuckets.Select(b => b.Count).ToArray()
-        },
-        budget = new[] { Model.BudgetFitYes, Model.BudgetFitNo, Model.BudgetUnknown },
-        average = Model.AverageScore ?? 0
-    };
+    var fr = new CultureInfo("fr-CA");
+    const double Circ = 251.327;
+    string Off(int p) => (Circ * (1 - p / 100.0)).ToString(CultureInfo.InvariantCulture);
+    string Tone(string t) => t switch { "good" => "ic-green", "warn" => "ic-peach", _ => "ic-lilac" };
+    var hour = DateTime.Now.Hour;
+    var greet = hour < 12 ? "Bonjour" : hour < 18 ? "Bon après-midi" : "Bonsoir";
+    var who = (User.Identity?.Name ?? "").Split('@')[0];
 }
 
-@functions {
-    string Libelle(ApplicationStatus s) => s switch
-    {
-        ApplicationStatus.EnAnalyse => "En analyse",
-        ApplicationStatus.Analysee => "Analysée",
-        ApplicationStatus.Entrevue => "Entrevue",
-        ApplicationStatus.Retenue => "Retenue",
-        ApplicationStatus.Refusee => "Refusée",
-        _ => s.ToString()
-    };
+<style>
+    .kpi { padding: 1.4rem 1.5rem; display: flex; flex-direction: column; gap: 0.5rem; height: 100%; }
+    .kpi-top { display: flex; justify-content: space-between; align-items: flex-start; }
+    .kpi-icon { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; font-size: 1.25rem; }
+    .kpi-label { font-size: 0.85rem; font-weight: 700; color: #6F6890; }
+    .kpi-value { font-size: 2.1rem; font-weight: 800; color: #2D1B69; line-height: 1; }
+    .kpi-sub { font-size: 0.78rem; color: #8E88A6; line-height: 1.4; }
 
-    string Couleur(ApplicationStatus s) => s switch
-    {
-        ApplicationStatus.EnAnalyse => "#c9b8d9",
-        ApplicationStatus.Analysee => "#9bbcea",
-        ApplicationStatus.Entrevue => "#eeb392",
-        ApplicationStatus.Retenue => "#7fb49a",
-        ApplicationStatus.Refusee => "#e4a9a3",
-        _ => "#cccccc"
-    };
-}
+    .ic-lilac { background: #EFE8FD; color: #8A4FE0; }
+    .ic-pink { background: #FDE7F1; color: #E8548C; }
+    .ic-green { background: #DDF6EA; color: #17A36B; }
+    .ic-peach { background: #FDEEDF; color: #E9873F; }
+    .ic-blue { background: #E4EEFD; color: #5B8DEF; }
 
-<div class="page-title">
-    <h2 class="m-0">Tableau de bord</h2>
+    .trend { display: inline-flex; align-items: center; gap: 4px; padding: 0.3em 0.65em; border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
+    .trend-up { background: #DDF6EA; color: #13855A; }
+    .trend-down { background: #FDE7F1; color: #C23A72; }
+
+    .insight { display: flex; gap: 14px; padding: 1.1rem 1.2rem; height: 100%; }
+    .insight-icon { width: 42px; height: 42px; flex: 0 0 42px; border-radius: 14px; display: grid; place-items: center; font-size: 1.1rem; }
+    .insight-title { font-weight: 800; color: #2D1B69; font-size: 0.92rem; }
+    .insight-text { font-size: 0.8rem; color: #6F6890; line-height: 1.5; margin-top: 2px; }
+
+    .card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 0.9rem; flex-wrap: wrap; }
+    .card-head h5 { margin: 0 0 4px; }
+    .explain { font-size: 0.8rem; color: #8E88A6; line-height: 1.5; margin: 0; }
+
+    .seg { display: inline-flex; background: #F4F1FA; border-radius: 999px; padding: 4px; flex: 0 0 auto; }
+    .seg button { border: none; background: none; padding: 0.35rem 0.85rem; border-radius: 999px; font-size: 0.8rem; font-weight: 700; color: #8E88A6; transition: 0.2s; cursor: pointer; }
+    .seg button.active { background: #fff; color: #7B3FD0; box-shadow: 0 4px 12px rgba(94, 66, 150, 0.12); }
+
+    .chart-box { position: relative; width: 100%; }
+
+    .legend-list { list-style: none; padding: 0; margin: 14px 0 0; display: grid; gap: 8px; }
+    .legend-list li { display: flex; align-items: center; gap: 10px; font-size: 0.85rem; font-weight: 600; color: #3A3355; padding: 4px 6px; border-radius: 10px; transition: background 0.2s; }
+    .legend-list li:hover { background: #F8F4FD; }
+    .dot-c { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 10px; }
+    .legend-list .count { margin-left: auto; color: #2D1B69; font-weight: 800; }
+
+    .rings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; text-align: center; }
+    .ring-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .ring-lbl { font-size: 0.74rem; font-weight: 700; color: #8E88A6; line-height: 1.3; }
+    .ring-fg { transition: stroke-dashoffset 1.2s cubic-bezier(0.2, 0.8, 0.2, 1); }
+
+    .offer-item { padding: 0.8rem 0; border-bottom: 1px solid #F1EEF7; }
+    .offer-item:last-child { border-bottom: none; }
+    .bar-track { height: 8px; background: #F1EEF7; border-radius: 999px; overflow: hidden; margin-top: 10px; }
+    .bar-fill { height: 100%; width: 0; border-radius: 999px; background: linear-gradient(90deg, #F06A9B, #9B6CF0); transition: width 1.1s ease; }
+
+    .recent-item { display: flex; align-items: center; gap: 12px; padding: 0.7rem 0; border-bottom: 1px solid #F1EEF7; }
+    .recent-item:last-child { border-bottom: none; }
+    .av { width: 40px; height: 40px; flex: 0 0 40px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; color: #fff; background: linear-gradient(135deg, #F06A9B, #9B6CF0); font-size: 0.9rem; }
+    .grow { flex: 1; min-width: 0; }
+    .name { font-weight: 700; color: #2D1B69; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .meta { font-size: 0.75rem; color: #8E88A6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+    .dash-chip { display: inline-flex; align-items: center; gap: 8px; padding: 0.5rem 0.9rem; border-radius: 999px; background: #fff; box-shadow: 0 10px 30px rgba(94, 66, 150, 0.08); font-size: 0.82rem; font-weight: 600; color: #5B5275; }
+    .mini-stat { font-size: 0.85rem; color: #6F6890; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+    .empty { padding: 2rem 1rem; text-align: center; color: #8E88A6; font-size: 0.9rem; }
+</style>
+
+<!-- En-tête -->
+<section class="d-flex flex-wrap justify-content-between align-items-end gap-3 mb-4">
+    <div>
+        <div class="dash-chip mb-3"><i class="bi bi-stars"></i> @greet, @who</div>
+        <h1 class="hero-title">Tableau de bord</h1>
+        <p class="hero-sub mt-2">Tout ce que l'application peut analyser, expliqué en langage simple.</p>
+    </div>
+    <div class="dash-chip"><i class="bi bi-calendar3"></i> @DateTime.Now.ToString("dddd d MMMM yyyy", fr)</div>
+</section>
+
+<!-- Chiffres clés -->
+<div class="row g-4 mb-4">
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-lilac"><i class="bi bi-inboxes"></i></div>
+                <span class="trend @(Model.TrendUp ? "trend-up" : "trend-down")">
+                    <i class="bi @(Model.TrendUp ? "bi-arrow-up-right" : "bi-arrow-down-right")"></i> @Model.Trend
+                </span>
+            </div>
+            <div class="kpi-label">Candidatures reçues</div>
+            <div class="kpi-value" data-count="@Model.Total">@Model.Total</div>
+            <div class="kpi-sub">
+                @Model.Last30 sur les 30 derniers jours. La tendance compare ces 30 jours aux 30 précédents.
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-pink"><i class="bi bi-briefcase"></i></div>
+            </div>
+            <div class="kpi-label">Offres ouvertes</div>
+            <div class="kpi-value" data-count="@Model.OpenOffers">@Model.OpenOffers</div>
+            <div class="kpi-sub">
+                Sur @Model.OffersTotal offre(s) au total. Chaque offre a son lien public pour les candidats.
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-green"><i class="bi bi-trophy"></i></div>
+            </div>
+            <div class="kpi-label">Candidats retenus</div>
+            <div class="kpi-value" data-count="@Model.Hired">@Model.Hired</div>
+            <div class="kpi-sub">
+                Soit @Model.HireRate % des candidatures reçues. Ce taux compte les dossiers au statut « Retenue ».
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-peach"><i class="bi bi-cash-stack"></i></div>
+            </div>
+            <div class="kpi-label">Salaire moyen demandé</div>
+            <div class="kpi-value">@Model.AvgSalary $</div>
+            <div class="kpi-sub">
+                Par mois. C'est la moyenne du salaire demandé par tous les candidats.
+            </div>
+        </div>
+    </div>
 </div>
 
-<!-- Anneaux KPI -->
-<div class="row g-4">
-    <div class="col-6 col-xl-3">
-        <div class="card h-100 mb-0"><div class="card-body-pad d-flex align-items-center gap-3">
-            <div style="width:84px;height:84px;position:relative;flex-shrink:0">
-                <canvas data-ring data-value="@Model.TotalApplications" data-total="@Model.TotalApplications" data-color="#a78f8c"></canvas>
-            </div>
-            <div>
-                <div class="form-label m-0">Candidatures</div>
-                <div class="fs-3 fw-bold">@Model.TotalApplications</div>
-            </div>
-        </div></div>
-    </div>
-    <div class="col-6 col-xl-3">
-        <div class="card h-100 mb-0"><div class="card-body-pad d-flex align-items-center gap-3">
-            <div style="width:84px;height:84px;position:relative;flex-shrink:0">
-                <canvas data-ring data-value="@Model.Retained" data-total="@Model.TotalApplications" data-color="#7fb49a"></canvas>
-            </div>
-            <div>
-                <div class="form-label m-0">Retenues</div>
-                <div class="fs-3 fw-bold">@Model.Retained</div>
-            </div>
-        </div></div>
-    </div>
-    <div class="col-6 col-xl-3">
-        <div class="card h-100 mb-0"><div class="card-body-pad d-flex align-items-center gap-3">
-            <div style="width:84px;height:84px;position:relative;flex-shrink:0">
-                <canvas data-ring data-value="@Model.Rejected" data-total="@Model.TotalApplications" data-color="#e4a9a3"></canvas>
-            </div>
-            <div>
-                <div class="form-label m-0">Refusées</div>
-                <div class="fs-3 fw-bold">@Model.Rejected</div>
-            </div>
-        </div></div>
-    </div>
-    <div class="col-6 col-xl-3">
-        <div class="card h-100 mb-0"><div class="card-body-pad d-flex align-items-center gap-3">
-            <div style="width:84px;height:84px;position:relative;flex-shrink:0">
-                <canvas data-ring data-value="@Model.InInterview" data-total="@Model.TotalApplications" data-color="#eeb392"></canvas>
-            </div>
-            <div>
-                <div class="form-label m-0">En entrevue</div>
-                <div class="fs-3 fw-bold">@Model.InInterview</div>
-            </div>
-        </div></div>
-    </div>
-</div>
-
-<!-- Statuts, score moyen, budget -->
-<div class="row g-4 mt-1">
-    <div class="col-lg-5">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Répartition par statut</h5>
-            <div style="height:300px;position:relative"><canvas id="chartStatus"></canvas></div>
-        </div></div>
-    </div>
-    <div class="col-lg-3">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Score IA moyen</h5>
-            <div style="height:200px;position:relative">
-                <canvas id="chartGauge"></canvas>
-                <div class="position-absolute start-50 translate-middle-x text-center" style="top:62%">
-                    <div class="fs-2 fw-bold">@(Model.AverageScore?.ToString("0") ?? "n/d")</div>
-                    <div class="small text-muted">sur 100</div>
+<!-- Points à retenir -->
+<div class="row g-4 mb-4">
+    @foreach (var ins in Model.Insights)
+    {
+        <div class="col-lg-3 col-md-6">
+            <div class="card insight">
+                <div class="insight-icon @Tone(ins.Tone)"><i class="bi @ins.Icon"></i></div>
+                <div>
+                    <div class="insight-title">@ins.Title</div>
+                    <div class="insight-text">@ins.Text</div>
                 </div>
             </div>
-        </div></div>
-    </div>
-    <div class="col-lg-4">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Budget</h5>
-            <div style="height:300px;position:relative"><canvas id="chartBudget"></canvas></div>
-        </div></div>
-    </div>
+        </div>
+    }
 </div>
 
-<!-- Évolution et taux -->
-<div class="row g-4 mt-1">
+<!-- Évolution et profil moyen -->
+<div class="row g-4 mb-4">
     <div class="col-lg-8">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Candidatures par mois</h5>
-            <div style="height:300px;position:relative"><canvas id="chartMonths"></canvas></div>
-        </div></div>
-    </div>
-    <div class="col-lg-4">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Taux</h5>
-            <div style="height:240px;position:relative"><canvas id="chartRates"></canvas></div>
-            <div class="d-flex justify-content-around mt-3 text-center">
+        <div class="card card-body-pad h-100">
+            <div class="card-head">
                 <div>
-                    <div class="small text-muted">Sélection</div>
-                    <div class="fw-bold">@Model.SelectionRate %</div>
+                    <h5>Évolution des candidatures</h5>
+                    <p class="explain">
+                        Chaque point montre le nombre de candidatures reçues ce jour-là (ou ce mois-là).
+                        Survolez la courbe pour voir le détail.
+                    </p>
                 </div>
-                <div>
-                    <div class="small text-muted">Refus</div>
-                    <div class="fw-bold">@Model.RejectionRate %</div>
+                <div class="seg">
+                    <button type="button" class="active" data-range="day">30 jours</button>
+                    <button type="button" data-range="month">12 mois</button>
                 </div>
             </div>
-        </div></div>
+            <div class="mini-stat mb-3">
+                <i class="bi bi-circle-fill" style="color:#E8548C; font-size:0.6rem;"></i>
+                Total :
+                <strong id="evoTotal">@Model.Last30</strong>
+                <span id="evoPeriod">sur 30 jours</span>
+            </div>
+            <div class="chart-box" style="height:300px;">
+                <canvas id="evoChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card card-body-pad h-100">
+            <h5>Profil moyen</h5>
+            <p class="explain mb-2">
+                Note moyenne sur 100 pour chaque critère. En rose, tous les candidats.
+                En violet, les candidats retenus. Plus la zone violette est grande, plus les retenus sont forts.
+            </p>
+            <div class="chart-box" style="height:300px;">
+                <canvas id="radarChart"></canvas>
+            </div>
+        </div>
     </div>
 </div>
 
-<!-- Offres -->
-<div class="row g-4 mt-1">
-    <div class="col-lg-7">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Candidatures par offre</h5>
-            <div style="height:320px;position:relative"><canvas id="chartOffers"></canvas></div>
-        </div></div>
+<!-- Entonnoir, statuts, taux -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-4">
+        <div class="card card-body-pad h-100">
+            <h5>Entonnoir de recrutement</h5>
+            <p class="explain mb-2">
+                De la réception à la retenue. Chaque barre montre combien de candidatures atteignent l'étape.
+            </p>
+            <div class="chart-box" style="height:280px;">
+                <canvas id="funnelChart"></canvas>
+            </div>
+        </div>
     </div>
-    <div class="col-lg-5">
-        <div class="card h-100"><div class="card-body-pad">
-            <h5 class="mb-3">Part de chaque offre</h5>
-            <div style="height:320px;position:relative"><canvas id="chartShare"></canvas></div>
-        </div></div>
-    </div>
-</div>
 
-<!-- Scores -->
-<div class="row g-4 mt-1">
-    <div class="col-12">
-        <div class="card"><div class="card-body-pad">
-            <h5 class="mb-3">Distribution des scores IA</h5>
-            <div style="height:260px;position:relative"><canvas id="chartScores"></canvas></div>
-        </div></div>
-    </div>
-</div>
-
-<!-- Dernières candidatures -->
-<div class="row g-4 mt-1">
-    <div class="col-12">
-        <div class="card"><div class="card-body-pad">
-            <h5 class="mb-3">Candidatures récentes</h5>
-            <table class="table m-0">
-                <thead>
-                    <tr>
-                        <th>Nom</th>
-                        <th>Offre</th>
-                        <th>Reçue le</th>
-                        <th>Statut</th>
-                    </tr>
-                </thead>
-                <tbody>
-                @foreach (var a in Model.Recent)
+    <div class="col-lg-4">
+        <div class="card card-body-pad h-100">
+            <h5>Statuts des candidatures</h5>
+            <p class="explain mb-2">
+                Chaque part est un statut du suivi. Survolez une ligne de la liste pour mettre sa part en évidence.
+            </p>
+            <div class="chart-box" style="height:200px;">
+                <canvas id="statusChart"></canvas>
+            </div>
+            <ul class="legend-list">
+                @for (int i = 0; i < Model.StatusLabels.Count; i++)
                 {
-                    <tr>
-                        <td><a asp-controller="Applications" asp-action="Details" asp-route-id="@a.Id" class="text-decoration-none">@a.FullName</a></td>
-                        <td>@a.JobOffer?.Title</td>
-                        <td>@a.SubmittedAt.ToLocalTime().ToString("yyyy-MM-dd")</td>
-                        <td>@Libelle(a.Status)</td>
-                    </tr>
+                    <li data-seg="@i">
+                        <span class="dot-c" style="background:@Model.StatusColors[i];"></span>
+                        @Model.StatusLabels[i]
+                        <span class="count">@Model.StatusCounts[i]</span>
+                    </li>
                 }
-                </tbody>
-            </table>
-        </div></div>
+            </ul>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card card-body-pad h-100">
+            <h5>Taux clés</h5>
+            <p class="explain mb-3">
+                Plus le trait coloré est long, plus le taux est élevé. Le pourcentage est la part de toutes les candidatures.
+            </p>
+            <div class="rings">
+                <div class="ring-wrap">
+                    <svg viewBox="0 0 100 100" width="104" height="104">
+                        <circle cx="50" cy="50" r="40" fill="none" stroke="#F1EEF7" stroke-width="10" />
+                        <circle class="ring-fg" cx="50" cy="50" r="40" fill="none" stroke="#8A4FE0" stroke-width="10"
+                                stroke-linecap="round" stroke-dasharray="251.327" stroke-dashoffset="251.327"
+                                data-off="@Off(Model.AnalysedRate)" transform="rotate(-90 50 50)" />
+                        <text x="50" y="56" text-anchor="middle" font-size="18" font-weight="800" fill="#2D1B69">@Model.AnalysedRate%</text>
+                    </svg>
+                    <div class="ring-lbl">Analysées</div>
+                </div>
+
+                <div class="ring-wrap">
+                    <svg viewBox="0 0 100 100" width="104" height="104">
+                        <circle cx="50" cy="50" r="40" fill="none" stroke="#F1EEF7" stroke-width="10" />
+                        <circle class="ring-fg" cx="50" cy="50" r="40" fill="none" stroke="#5B8DEF" stroke-width="10"
+                                stroke-linecap="round" stroke-dasharray="251.327" stroke-dashoffset="251.327"
+                                data-off="@Off(Model.InterviewRate)" transform="rotate(-90 50 50)" />
+                        <text x="50" y="56" text-anchor="middle" font-size="18" font-weight="800" fill="#2D1B69">@Model.InterviewRate%</text>
+                    </svg>
+                    <div class="ring-lbl">En entrevue</div>
+                </div>
+
+                <div class="ring-wrap">
+                    <svg viewBox="0 0 100 100" width="104" height="104">
+                        <circle cx="50" cy="50" r="40" fill="none" stroke="#F1EEF7" stroke-width="10" />
+                        <circle class="ring-fg" cx="50" cy="50" r="40" fill="none" stroke="#17A36B" stroke-width="10"
+                                stroke-linecap="round" stroke-dasharray="251.327" stroke-dashoffset="251.327"
+                                data-off="@Off(Model.HireRate)" transform="rotate(-90 50 50)" />
+                        <text x="50" y="56" text-anchor="middle" font-size="18" font-weight="800" fill="#2D1B69">@Model.HireRate%</text>
+                    </svg>
+                    <div class="ring-lbl">Retenues</div>
+                </div>
+            </div>
+
+            <ul class="legend-list mt-4">
+                <li><i class="bi bi-hourglass-split" style="color:#E9873F;"></i> En attente d'analyse <span class="count">@Model.Pending</span></li>
+                <li><i class="bi bi-chat-square-text" style="color:#5B8DEF;"></i> Candidats en entrevue <span class="count">@Model.Interviews</span></li>
+            </ul>
+        </div>
+    </div>
+</div>
+
+<!-- Postes et salaires -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-7">
+        <div class="card card-body-pad h-100">
+            <div class="card-head">
+                <div>
+                    <h5>Postes les plus demandés</h5>
+                    <p class="explain">
+                        Nombre de candidatures par poste. Le poste en tête reçoit le plus de candidatures.
+                    </p>
+                </div>
+                <div class="seg">
+                    <button type="button" class="active" data-role-mode="y">Horizontal</button>
+                    <button type="button" data-role-mode="x">Vertical</button>
+                </div>
+            </div>
+            <div class="chart-box" style="height:300px;">
+                <canvas id="roleChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-5">
+        <div class="card card-body-pad h-100">
+            <h5>Salaires demandés (par mois)</h5>
+            <p class="explain mb-2">
+                Chaque barre compte les candidats selon le salaire mensuel demandé. Par exemple, la barre
+                « 2 000 à 3 499 $ » regroupe les candidats qui demandent entre ces deux montants.
+            </p>
+            <div class="chart-box" style="height:300px;">
+                <canvas id="salaryChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Études et expérience -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-6">
+        <div class="card card-body-pad h-100">
+            <h5>Niveau d'études</h5>
+            <p class="explain mb-2">
+                Plus la part est grande, plus de candidats ont ce niveau. Les candidats sans niveau indiqué ne sont pas comptés.
+            </p>
+            <div class="chart-box" style="height:280px;">
+                <canvas id="eduChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card card-body-pad h-100">
+            <h5>Années d'expérience</h5>
+            <p class="explain mb-2">
+                Nombre de candidats selon leurs années d'expérience déclarées dans le formulaire.
+            </p>
+            <div class="chart-box" style="height:280px;">
+                <canvas id="expChart"></canvas>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Offres et dernières candidatures -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-6">
+        <div class="card card-body-pad h-100">
+            <h5>Offres les plus suivies</h5>
+            <p class="explain mb-2">
+                La barre montre la part des candidatures reçues par l'offre. Le chiffre des retenus indique combien de candidats ont été retenus pour cette offre.
+            </p>
+            @if (Model.Offers.Count == 0)
+            {
+                <div class="empty">Aucune offre pour le moment.</div>
+            }
+            @foreach (var o in Model.Offers)
+            {
+                <div class="offer-item">
+                    <div class="d-flex justify-content-between align-items-center gap-2">
+                        <div class="grow">
+                            <div class="name">@o.Title</div>
+                            <div class="meta">@o.Count candidature(s) · @o.Retained retenu(s)</div>
+                        </div>
+                        <span class="badge @(o.IsOpen ? "bg-success-subtle" : "bg-secondary-subtle")">
+                            @(o.IsOpen ? "Ouverte" : "Fermée")
+                        </span>
+                    </div>
+                    <div class="bar-track">
+                        <div class="bar-fill" data-w="@o.SharePct"></div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card card-body-pad h-100">
+            <h5>Dernières candidatures</h5>
+            <p class="explain mb-2">Les six plus récentes, de la plus récente à la plus ancienne.</p>
+            @if (Model.Recent.Count == 0)
+            {
+                <div class="empty">Aucune candidature pour le moment.</div>
+            }
+            @foreach (var r in Model.Recent)
+            {
+                <div class="recent-item">
+                    <div class="av">@(r.FullName.Length > 0 ? r.FullName.Substring(0, 1).ToUpper() : "?")</div>
+                    <div class="grow">
+                        <div class="name">@r.FullName</div>
+                        <div class="meta">@r.Role · @r.Offer · @r.SubmittedAt.ToString("d MMM", fr)</div>
+                    </div>
+                    <span class="badge @r.StatusCss">@r.StatusLabel</span>
+                    <a class="round-btn" style="width:36px;height:36px;"
+                       asp-controller="Applications" asp-action="Details" asp-route-id="@r.Id" title="Ouvrir le dossier">
+                        <i class="bi bi-arrow-right"></i>
+                    </a>
+                </div>
+            }
+        </div>
     </div>
 </div>
 
 @section Scripts {
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <script>
-        const d = @Html.Raw(Json.Serialize(chartData));
-        const palette = ["#7fb49a", "#e4a9a3", "#eeb392", "#a78f8c", "#c9b8d9", "#9bbcea"];
-        const grid = { color: "#f3ece6" };
+    (function () {
+        var data = {
+            dayLabels: @Html.Raw(JsonSerializer.Serialize(Model.DayLabels)),
+            dayCounts: @Html.Raw(JsonSerializer.Serialize(Model.DayCounts)),
+            monthLabels: @Html.Raw(JsonSerializer.Serialize(Model.MonthLabels)),
+            monthCounts: @Html.Raw(JsonSerializer.Serialize(Model.MonthCounts)),
+            funnelLabels: @Html.Raw(JsonSerializer.Serialize(Model.FunnelLabels)),
+            funnelCounts: @Html.Raw(JsonSerializer.Serialize(Model.FunnelCounts)),
+            statusLabels: @Html.Raw(JsonSerializer.Serialize(Model.StatusLabels)),
+            statusCounts: @Html.Raw(JsonSerializer.Serialize(Model.StatusCounts)),
+            statusColors: @Html.Raw(JsonSerializer.Serialize(Model.StatusColors)),
+            radarLabels: @Html.Raw(JsonSerializer.Serialize(Model.RadarLabels)),
+            radarCandidates: @Html.Raw(JsonSerializer.Serialize(Model.RadarCandidates)),
+            radarHired: @Html.Raw(JsonSerializer.Serialize(Model.RadarHired)),
+            roleLabels: @Html.Raw(JsonSerializer.Serialize(Model.RoleLabels)),
+            roleCounts: @Html.Raw(JsonSerializer.Serialize(Model.RoleCounts)),
+            salaryLabels: @Html.Raw(JsonSerializer.Serialize(Model.SalaryLabels)),
+            salaryCounts: @Html.Raw(JsonSerializer.Serialize(Model.SalaryCounts)),
+            eduLabels: @Html.Raw(JsonSerializer.Serialize(Model.EduLabels)),
+            eduCounts: @Html.Raw(JsonSerializer.Serialize(Model.EduCounts)),
+            expLabels: @Html.Raw(JsonSerializer.Serialize(Model.ExpLabels)),
+            expCounts: @Html.Raw(JsonSerializer.Serialize(Model.ExpCounts))
+        };
 
-        Chart.defaults.font.family = "Inter, system-ui, sans-serif";
-        Chart.defaults.color = "#8e8189";
+        var pink = '#E8548C', purple = '#8A4FE0', lilac = '#C4A8F5', peach = '#F59E5B',
+            green = '#17A36B', blue = '#5B8DEF', ink = '#2D1B69', muted = '#8E88A6',
+            grid = 'rgba(94, 66, 150, 0.08)';
+        var palette = [purple, pink, blue, peach, green, lilac];
+        var totalAll = data.statusCounts.reduce(function (a, b) { return a + b; }, 0);
+        var charts = {};
 
-        const legendBottom = { position: "bottom", labels: { usePointStyle: true, padding: 16 } };
+        // ---------- Éléments qui ne dépendent pas de la bibliothèque graphique ----------
 
-        // Anneaux KPI
-        document.querySelectorAll("[data-ring]").forEach(c => {
-            const value = +c.dataset.value;
-            const total = +c.dataset.total;
-            new Chart(c, {
-                type: "doughnut",
-                data: {
-                    datasets: [{
-                        data: [value, total === 0 ? 1 : Math.max(total - value, 0)],
-                        backgroundColor: [c.dataset.color, "#f3ece6"],
-                        borderWidth: 0
-                    }]
-                },
-                options: {
-                    cutout: "76%",
-                    maintainAspectRatio: false,
-                    plugins: { legend: { display: false }, tooltip: { enabled: false } }
+        // Compteurs animés
+        document.querySelectorAll('[data-count]').forEach(function (el) {
+            var target = parseInt(el.dataset.count, 10) || 0;
+            var start = performance.now();
+            el.textContent = '0';
+            function step(now) {
+                var p = Math.min((now - start) / 900, 1);
+                el.textContent = Math.round(target * (1 - Math.pow(1 - p, 3)));
+                if (p < 1) requestAnimationFrame(step);
+            }
+            requestAnimationFrame(step);
+        });
+
+        // Anneaux et barres de progression
+        requestAnimationFrame(function () {
+            document.querySelectorAll('.ring-fg').forEach(function (c) {
+                c.style.strokeDashoffset = c.dataset.off;
+            });
+            document.querySelectorAll('.bar-fill').forEach(function (b) {
+                setTimeout(function () { b.style.width = b.dataset.w + '%'; }, 150);
+            });
+        });
+
+        // Boutons 30 jours / 12 mois
+        document.querySelectorAll('[data-range]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                document.querySelectorAll('[data-range]').forEach(function (b) {
+                    b.classList.toggle('active', b === btn);
+                });
+                var monthly = btn.dataset.range === 'month';
+                var counts = monthly ? data.monthCounts : data.dayCounts;
+                document.getElementById('evoTotal').textContent = counts.reduce(function (a, b) { return a + b; }, 0);
+                document.getElementById('evoPeriod').textContent = monthly ? 'sur 12 mois' : 'sur 30 jours';
+                if (charts.evo) {
+                    charts.evo.data.labels = monthly ? data.monthLabels : data.dayLabels;
+                    charts.evo.data.datasets[0].data = counts;
+                    charts.evo.options.scales.x.ticks.maxTicksLimit = monthly ? 12 : 8;
+                    charts.evo.update();
                 }
             });
         });
 
-        // Répartition par statut
-        new Chart(document.getElementById("chartStatus"), {
-            type: "doughnut",
-            data: {
-                labels: d.status.labels,
-                datasets: [{ data: d.status.values, backgroundColor: d.status.colors, borderWidth: 0 }]
-            },
-            options: { cutout: "66%", maintainAspectRatio: false, plugins: { legend: legendBottom } }
+        // Boutons Horizontal / Vertical
+        document.querySelectorAll('[data-role-mode]').forEach(function (btn) {
+            btn.addEventListener('click', function () {
+                document.querySelectorAll('[data-role-mode]').forEach(function (b) {
+                    b.classList.toggle('active', b === btn);
+                });
+                if (window.Chart) buildRoles(btn.dataset.roleMode);
+            });
         });
 
-        // Jauge du score moyen
-        new Chart(document.getElementById("chartGauge"), {
-            type: "doughnut",
-            data: {
-                datasets: [{
-                    data: [d.average, Math.max(100 - d.average, 0)],
-                    backgroundColor: ["#7fb49a", "#f3ece6"],
-                    borderWidth: 0
-                }]
-            },
-            options: {
-                rotation: -90,
-                circumference: 180,
-                cutout: "78%",
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false }, tooltip: { enabled: false } }
+        // ---------- Graphiques ----------
+
+        function gradient(chart, from, to) {
+            var area = chart.chartArea;
+            if (!area) return 'transparent';
+            var g = chart.ctx.createLinearGradient(0, area.top, 0, area.bottom);
+            g.addColorStop(0, from);
+            g.addColorStop(1, to);
+            return g;
+        }
+
+        var valueLabels = {
+            id: 'valueLabels',
+            afterDatasetsDraw: function (chart) {
+                var ctx = chart.ctx;
+                var horiz = chart.options.indexAxis === 'y';
+                chart.data.datasets.forEach(function (ds, i) {
+                    if (!chart.isDatasetVisible(i)) return;
+                    chart.getDatasetMeta(i).data.forEach(function (bar, j) {
+                        ctx.save();
+                        ctx.fillStyle = ink;
+                        ctx.font = '800 12px Plus Jakarta Sans, sans-serif';
+                        if (horiz) {
+                            ctx.textAlign = 'left';
+                            ctx.textBaseline = 'middle';
+                            ctx.fillText(ds.data[j], bar.x + 8, bar.y);
+                        } else {
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'bottom';
+                            ctx.fillText(ds.data[j], bar.x, bar.y - 6);
+                        }
+                        ctx.restore();
+                    });
+                });
             }
-        });
+        };
 
-        // Budget
-        new Chart(document.getElementById("chartBudget"), {
-            type: "doughnut",
-            data: {
-                labels: ["Dans le budget", "Hors budget", "Non analysé"],
-                datasets: [{ data: d.budget, backgroundColor: ["#7fb49a", "#e4a9a3", "#c9b8d9"], borderWidth: 0 }]
-            },
-            options: { cutout: "66%", maintainAspectRatio: false, plugins: { legend: legendBottom } }
-        });
+        var centerText = {
+            id: 'centerText',
+            afterDraw: function (chart) {
+                var area = chart.chartArea;
+                if (!area) return;
+                var ctx = chart.ctx;
+                var x = (area.left + area.right) / 2;
+                var y = (area.top + area.bottom) / 2;
+                ctx.save();
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                ctx.fillStyle = ink;
+                ctx.font = '800 28px Plus Jakarta Sans, sans-serif';
+                ctx.fillText(String(totalAll), x, y - 8);
+                ctx.fillStyle = muted;
+                ctx.font = '600 12px Plus Jakarta Sans, sans-serif';
+                ctx.fillText('candidatures', x, y + 16);
+                ctx.restore();
+            }
+        };
 
-        // Évolution mensuelle
-        new Chart(document.getElementById("chartMonths"), {
-            type: "line",
-            data: {
-                labels: d.months.labels,
-                datasets: [{
-                    label: "Candidatures",
-                    data: d.months.values,
-                    borderColor: "#e4a9a3",
-                    backgroundColor: "rgba(228, 169, 163, 0.25)",
-                    fill: true,
-                    tension: 0.4,
-                    borderWidth: 3,
-                    pointRadius: 5,
-                    pointBackgroundColor: "#ffffff",
-                    pointBorderColor: "#e4a9a3",
-                    pointBorderWidth: 2
-                }]
-            },
-            options: {
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    y: { beginAtZero: true, ticks: { precision: 0 }, grid: grid },
-                    x: { grid: { display: false } }
+        function buildRoles(mode) {
+            if (charts.roles) charts.roles.destroy();
+            var horiz = mode === 'y';
+            charts.roles = new Chart(document.getElementById('roleChart'), {
+                type: 'bar',
+                data: {
+                    labels: data.roleLabels,
+                    datasets: [{
+                        label: 'Candidatures',
+                        data: data.roleCounts,
+                        backgroundColor: function (c) { return palette[c.dataIndex % palette.length]; },
+                        borderRadius: 12,
+                        maxBarThickness: 34
+                    }]
+                },
+                options: {
+                    indexAxis: mode,
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: horiz
+                        ? { x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } }, y: { grid: { display: false } } }
+                        : { x: { grid: { display: false } }, y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } } }
+                },
+                plugins: [valueLabels]
+            });
+        }
+
+        function drawCharts() {
+            Chart.defaults.font.family = "'Plus Jakarta Sans', system-ui, sans-serif";
+            Chart.defaults.color = muted;
+            Chart.defaults.plugins.tooltip.backgroundColor = ink;
+            Chart.defaults.plugins.tooltip.padding = 12;
+            Chart.defaults.plugins.tooltip.cornerRadius = 12;
+
+            // Évolution
+            charts.evo = new Chart(document.getElementById('evoChart'), {
+                type: 'line',
+                data: {
+                    labels: data.dayLabels,
+                    datasets: [{
+                        label: 'Candidatures',
+                        data: data.dayCounts,
+                        borderColor: pink,
+                        borderWidth: 3,
+                        tension: 0.4,
+                        fill: true,
+                        backgroundColor: function (c) { return gradient(c.chart, 'rgba(232, 84, 140, 0.35)', 'rgba(232, 84, 140, 0)'); },
+                        pointRadius: 0,
+                        pointHoverRadius: 7,
+                        pointHoverBackgroundColor: '#fff',
+                        pointHoverBorderColor: pink,
+                        pointHoverBorderWidth: 3
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    interaction: { mode: 'index', intersect: false },
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { callbacks: { label: function (c) { return c.parsed.y + ' candidature(s)'; } } }
+                    },
+                    scales: {
+                        x: { grid: { display: false }, ticks: { maxTicksLimit: 8 } },
+                        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } }
+                    }
                 }
-            }
-        });
+            });
 
-        // Taux
-        new Chart(document.getElementById("chartRates"), {
-            type: "doughnut",
-            data: {
-                labels: ["Retenues", "Refusées", "En cours"],
-                datasets: [{
-                    data: [d.rates.retenues, d.rates.refusees, d.rates.encours],
-                    backgroundColor: ["#7fb49a", "#e4a9a3", "#eeb392"],
-                    borderWidth: 0
-                }]
-            },
-            options: { cutout: "70%", maintainAspectRatio: false, plugins: { legend: legendBottom } }
-        });
-
-        // Candidatures par offre (barres empilées)
-        new Chart(document.getElementById("chartOffers"), {
-            type: "bar",
-            data: {
-                labels: d.offers.labels,
-                datasets: [
-                    { label: "Retenues", data: d.offers.retained, backgroundColor: "#7fb49a", borderRadius: 8 },
-                    { label: "Refusées", data: d.offers.rejected, backgroundColor: "#e4a9a3", borderRadius: 8 },
-                    { label: "En cours", data: d.offers.other, backgroundColor: "#eeb392", borderRadius: 8 }
-                ]
-            },
-            options: {
-                indexAxis: "y",
-                maintainAspectRatio: false,
-                plugins: { legend: legendBottom },
-                scales: {
-                    x: { stacked: true, beginAtZero: true, ticks: { precision: 0 }, grid: grid },
-                    y: { stacked: true, grid: { display: false } }
+            // Profil moyen (radar)
+            new Chart(document.getElementById('radarChart'), {
+                type: 'radar',
+                data: {
+                    labels: data.radarLabels,
+                    datasets: [
+                        {
+                            label: 'Tous les candidats',
+                            data: data.radarCandidates,
+                            borderColor: pink,
+                            backgroundColor: 'rgba(232, 84, 140, 0.18)',
+                            pointBackgroundColor: pink,
+                            borderWidth: 2
+                        },
+                        {
+                            label: 'Candidats retenus',
+                            data: data.radarHired,
+                            borderColor: purple,
+                            backgroundColor: 'rgba(138, 79, 224, 0.22)',
+                            pointBackgroundColor: purple,
+                            borderWidth: 2
+                        }
+                    ]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom', labels: { usePointStyle: true } } },
+                    scales: {
+                        r: {
+                            beginAtZero: true,
+                            max: 100,
+                            ticks: { display: false, stepSize: 25 },
+                            grid: { color: grid },
+                            angleLines: { color: grid },
+                            pointLabels: { font: { weight: '700' }, color: ink }
+                        }
+                    }
                 }
-            }
-        });
+            });
 
-        // Part de chaque offre
-        new Chart(document.getElementById("chartShare"), {
-            type: "doughnut",
-            data: {
-                labels: d.offers.labels,
-                datasets: [{
-                    data: d.offers.total,
-                    backgroundColor: d.offers.labels.map((_, i) => palette[i % palette.length]),
-                    borderWidth: 0
-                }]
-            },
-            options: { cutout: "62%", maintainAspectRatio: false, plugins: { legend: legendBottom } }
-        });
+            // Entonnoir
+            new Chart(document.getElementById('funnelChart'), {
+                type: 'bar',
+                data: {
+                    labels: data.funnelLabels,
+                    datasets: [{
+                        data: data.funnelCounts,
+                        backgroundColor: [lilac, blue, purple, green],
+                        borderRadius: 12,
+                        maxBarThickness: 36
+                    }]
+                },
+                options: {
+                    indexAxis: 'y',
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } },
+                        y: { grid: { display: false } }
+                    }
+                },
+                plugins: [valueLabels]
+            });
 
-        // Distribution des scores
-        new Chart(document.getElementById("chartScores"), {
-            type: "bar",
-            data: {
-                labels: d.scores.labels,
-                datasets: [{
-                    label: "Candidatures",
-                    data: d.scores.values,
-                    backgroundColor: "#eeb392",
-                    borderRadius: 10
-                }]
-            },
-            options: {
-                maintainAspectRatio: false,
-                plugins: { legend: { display: false } },
-                scales: {
-                    y: { beginAtZero: true, ticks: { precision: 0 }, grid: grid },
-                    x: { grid: { display: false } }
+            // Statuts (survol relié à la liste)
+            charts.status = new Chart(document.getElementById('statusChart'), {
+                type: 'doughnut',
+                data: {
+                    labels: data.statusLabels,
+                    datasets: [{
+                        data: data.statusCounts,
+                        backgroundColor: data.statusColors,
+                        borderWidth: 0,
+                        hoverOffset: 10
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '70%',
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { callbacks: { label: function (c) { return c.label + ' : ' + c.parsed + ' candidature(s)'; } } }
+                    }
+                },
+                plugins: [centerText]
+            });
+
+            document.querySelectorAll('[data-seg]').forEach(function (li) {
+                li.addEventListener('mouseenter', function () {
+                    var i = parseInt(li.dataset.seg, 10);
+                    charts.status.setActiveElements([{ datasetIndex: 0, index: i }]);
+                    charts.status.tooltip.setActiveElements([{ datasetIndex: 0, index: i }], { x: 0, y: 0 });
+                    charts.status.update();
+                });
+                li.addEventListener('mouseleave', function () {
+                    charts.status.setActiveElements([]);
+                    charts.status.tooltip.setActiveElements([], { x: 0, y: 0 });
+                    charts.status.update();
+                });
+            });
+
+            // Postes
+            buildRoles('y');
+
+            // Salaires
+            new Chart(document.getElementById('salaryChart'), {
+                type: 'bar',
+                data: {
+                    labels: data.salaryLabels,
+                    datasets: [{
+                        label: 'Candidats',
+                        data: data.salaryCounts,
+                        backgroundColor: function (c) { return gradient(c.chart, 'rgba(232, 84, 140, 0.9)', 'rgba(138, 79, 224, 0.9)'); },
+                        borderRadius: 12,
+                        maxBarThickness: 48
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { display: false } },
+                        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } }
+                    }
+                },
+                plugins: [valueLabels]
+            });
+
+            // Niveau d'études
+            new Chart(document.getElementById('eduChart'), {
+                type: 'polarArea',
+                data: {
+                    labels: data.eduLabels,
+                    datasets: [{
+                        data: data.eduCounts,
+                        backgroundColor: [
+                            'rgba(196, 168, 245, 0.75)', 'rgba(91, 141, 239, 0.75)', 'rgba(232, 84, 140, 0.75)',
+                            'rgba(138, 79, 224, 0.75)', 'rgba(23, 163, 107, 0.75)'
+                        ],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'right', labels: { usePointStyle: true, padding: 14 } } },
+                    scales: { r: { ticks: { display: false }, grid: { color: grid } } }
                 }
+            });
+
+            // Expérience
+            new Chart(document.getElementById('expChart'), {
+                type: 'bar',
+                data: {
+                    labels: data.expLabels,
+                    datasets: [{
+                        label: 'Candidats',
+                        data: data.expCounts,
+                        backgroundColor: function (c) { return gradient(c.chart, 'rgba(154, 120, 230, 0.95)', 'rgba(91, 141, 239, 0.85)'); },
+                        borderRadius: 12,
+                        maxBarThickness: 56
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { display: false } },
+                        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } }
+                    }
+                },
+                plugins: [valueLabels]
+            });
+        }
+
+        function showChartError() {
+            document.querySelectorAll('.chart-box').forEach(function (box) {
+                box.innerHTML = '<div class="empty">Le graphique ne peut pas se charger. Vérifiez votre connexion Internet, puis appuyez sur Ctrl+F5.</div>';
+            });
+        }
+
+        function start() {
+            try {
+                drawCharts();
+            } catch (e) {
+                console.error(e);
+                showChartError();
             }
-        });
+        }
+
+        function loadScript(src, onOk, onFail) {
+            var s = document.createElement('script');
+            s.src = src;
+            s.onload = onOk;
+            s.onerror = onFail;
+            document.head.appendChild(s);
+        }
+
+        function loadFallback() {
+            loadScript('https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.js',
+                function () { if (window.Chart) start(); else showChartError(); },
+                showChartError);
+        }
+
+        if (window.Chart) {
+            start();
+        } else {
+            loadScript('https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.js',
+                function () { if (window.Chart) start(); else loadFallback(); },
+                loadFallback);
+        }
+    })();
     </script>
 }

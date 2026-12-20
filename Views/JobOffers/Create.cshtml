@@ -1,6 +1,10 @@
+@using Microsoft.AspNetCore.Mvc.Rendering
 @model JobOffer
 @{
     ViewData["Title"] = "Nouvelle offre";
+
+    var roleItems = new List<SelectListItem> { new SelectListItem("Choisir...", "") };
+    roleItems.AddRange((List<SelectListItem>)ViewBag.Roles);
 }
 
 <h2 class="page-title">Nouvelle offre d'emploi</h2>
@@ -14,6 +18,12 @@
                 <label asp-for="Title" class="form-label"></label>
                 <input asp-for="Title" class="form-control" />
                 <span asp-validation-for="Title" class="text-danger"></span>
+            </div>
+
+            <div class="mb-3">
+                <label asp-for="JobRole" class="form-label">Poste (utilisé pour l'analyse)</label>
+                <select asp-for="JobRole" asp-items="roleItems" class="form-select"></select>
+                <span asp-validation-for="JobRole" class="text-danger"></span>
             </div>
 
             <div class="mb-3">
