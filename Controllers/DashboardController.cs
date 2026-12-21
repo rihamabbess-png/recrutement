@@ -33,7 +33,11 @@ public class DashboardController(ApplicationDbContext db) : Controller
                 a.TechnicalTestScore,
                 a.CommunicationScore,
                 a.InterviewScore,
-                OfferTitle = a.JobOffer != null ? a.JobOffer.Title : null
+                a.AiScore,
+                a.AiBudgetFit,
+                a.AiError,
+                OfferTitle = a.JobOffer != null ? a.JobOffer.Title : null,
+                OfferMax = a.JobOffer != null ? (decimal?)a.JobOffer.BudgetMax : null
             })
             .ToListAsync();
 
@@ -187,6 +191,49 @@ public class DashboardController(ApplicationDbContext db) : Controller
             })
             .ToList();
 
+        // ---- Analyse des CV par l'IA ----
+        var aiApps = apps.Where(a => a.AiScore != null).ToList();
+        double? aiAverage = aiApps.Count == 0
+            ? null
+            : Math.Round(aiApps.Average(a => (double)a.AiScore!.Value), 1);
+        int aiAnalysed = aiApps.Count;
+        int aiErrors = apps.Count(a => a.AiScore == null && a.AiError != null);
+        int aiPending = apps.Count(a => a.AiScore == null && a.AiError == null);
+
+        var bandDefs = new (string Label, int Min, int Max)[]
+        {
+            ("0 à 19", 0, 19),
+            ("20 à 39", 20, 39),
+            ("40 à 59", 40, 59),
+            ("60 à 79", 60, 79),
+            ("80 à 100", 80, 100)
+        };
+        var aiBandLabels = bandDefs.Select(b => b.Label).ToList();
+        var aiBandCounts = bandDefs
+            .Select(b => aiApps.Count(a => a.AiScore >= b.Min && a.AiScore <= b.Max))
+            .ToList();
+
+        int budgetOk = apps.Count(a => a.AiBudgetFit == true);
+        int budgetOver = apps.Count(a => a.AiBudgetFit == false);
+        int budgetUnknown = total - budgetOk - budgetOver;
+
+        var aiOfferRows = aiApps
+            .Where(a => a.OfferTitle != null)
+            .GroupBy(a => a.OfferTitle!)
+            .Select(g => new { Title = g.Key, Avg = Math.Round(g.Average(x => (double)x.AiScore!.Value), 1) })
+            .OrderByDescending(x => x.Avg)
+            .Take(6)
+            .ToList();
+        var aiOfferLabels = aiOfferRows.Select(x => x.Title).ToList();
+        var aiOfferAverages = aiOfferRows.Select(x => x.Avg).ToList();
+
+        var overBudget = apps
+            .Where(a => a.AiBudgetFit == false)
+            .OrderByDescending(a => a.AiScore ?? 0)
+            .Take(10)
+            .Select(a => new OverBudgetRow(a.Id, a.FullName, a.OfferTitle ?? "", a.ExpectedSalary, a.OfferMax, a.AiScore))
+            .ToList();
+
         // ---- Points à retenir, en langage simple ----
         var insights = new List<Insight>();
         if (total == 0)
@@ -238,7 +285,12 @@ public class DashboardController(ApplicationDbContext db) : Controller
             salaryLabels, salaryCounts,
             eduLabels, eduCounts,
             expLabels, expCounts,
-            offerRows, recent, insights.Take(4).ToList());
+            offerRows, recent, insights.Take(4).ToList(),
+            aiAverage, aiAnalysed, aiPending, aiErrors,
+            aiBandLabels, aiBandCounts,
+            budgetOk, budgetOver, budgetUnknown,
+            aiOfferLabels, aiOfferAverages,
+            overBudget);
 
         return View(vm);
     }
@@ -299,10 +351,24 @@ public record DashboardViewModel(
     IReadOnlyList<int> ExpCounts,
     IReadOnlyList<OfferRow> Offers,
     IReadOnlyList<AppRow> Recent,
-    IReadOnlyList<Insight> Insights);
+    IReadOnlyList<Insight> Insights,
+    double? AiAverage,
+    int AiAnalysed,
+    int AiPending,
+    int AiErrors,
+    IReadOnlyList<string> AiBandLabels,
+    IReadOnlyList<int> AiBandCounts,
+    int BudgetOk,
+    int BudgetOver,
+    int BudgetUnknown,
+    IReadOnlyList<string> AiOfferLabels,
+    IReadOnlyList<double> AiOfferAverages,
+    IReadOnlyList<OverBudgetRow> OverBudget);
 
 public record OfferRow(int Id, string Title, bool IsOpen, int Count, int Retained, int SharePct);
 
 public record AppRow(int Id, string FullName, string Role, string Offer, string StatusLabel, string StatusCss, DateTime SubmittedAt);
 
 public record Insight(string Icon, string Title, string Text, string Tone);
+
+public record OverBudgetRow(int Id, string FullName, string Offer, decimal Salary, decimal? OfferMax, int? AiScore);

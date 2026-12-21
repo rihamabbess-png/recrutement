@@ -61,6 +61,27 @@ public class JobOffersController(ApplicationDbContext db, UserManager<Applicatio
         return RedirectToAction(nameof(Details), new { id });
     }
 
+    // Supprime une offre, seulement si elle n'a aucune candidature
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var offer = await db.JobOffers
+            .Include(j => j.Applications)
+            .FirstOrDefaultAsync(j => j.Id == id);
+        if (offer is null) return NotFound();
+
+        if (offer.Applications.Count > 0)
+        {
+            TempData["Error"] = $"Cette offre ne peut pas être supprimée : elle a {offer.Applications.Count} candidature(s). Supprimez d'abord ces candidatures.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        db.JobOffers.Remove(offer);
+        await db.SaveChangesAsync();
+        TempData["Success"] = "Offre supprimée.";
+        return RedirectToAction(nameof(Index));
+    }
+
     private void SetRoles()
         => ViewBag.Roles = FeatureBuilder.Roles.Select(r => new SelectListItem(r, r)).ToList();
 }

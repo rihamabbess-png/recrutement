@@ -71,6 +71,7 @@
     .dash-chip { display: inline-flex; align-items: center; gap: 8px; padding: 0.5rem 0.9rem; border-radius: 999px; background: #fff; box-shadow: 0 10px 30px rgba(94, 66, 150, 0.08); font-size: 0.82rem; font-weight: 600; color: #5B5275; }
     .mini-stat { font-size: 0.85rem; color: #6F6890; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .empty { padding: 2rem 1rem; text-align: center; color: #8E88A6; font-size: 0.9rem; }
+    .section-title { font-size: 1.4rem; font-weight: 800; color: #2D1B69; margin: 0; }
 </style>
 
 <!-- En-tête -->
@@ -196,6 +197,168 @@
             <div class="chart-box" style="height:300px;">
                 <canvas id="radarChart"></canvas>
             </div>
+        </div>
+    </div>
+</div>
+
+<!-- Analyse des CV par l'IA -->
+<div class="mb-3">
+    <h2 class="section-title">Analyse des CV par l'IA</h2>
+    <p class="explain mt-1">
+        Ce que l'IA a relevé dans les CV : la note donnée à chaque candidat, la répartition des notes,
+        et les candidats que l'IA juge hors budget.
+    </p>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-lilac"><i class="bi bi-speedometer2"></i></div>
+            </div>
+            <div class="kpi-label">Score moyen de l'IA</div>
+            <div class="kpi-value">@(Model.AiAverage is double avg ? avg.ToString("0.0", fr) : "Aucun")</div>
+            <div class="kpi-sub">
+                Note moyenne sur 100 des CV déjà analysés. Plus la note est haute, plus le CV répond aux critères de l'offre.
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-green"><i class="bi bi-file-earmark-check"></i></div>
+            </div>
+            <div class="kpi-label">CV analysés par l'IA</div>
+            <div class="kpi-value" data-count="@Model.AiAnalysed">@Model.AiAnalysed</div>
+            <div class="kpi-sub">
+                Sur @Model.Total candidature(s) reçue(s).
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-peach"><i class="bi bi-hourglass-split"></i></div>
+            </div>
+            <div class="kpi-label">En attente d'analyse</div>
+            <div class="kpi-value" data-count="@(Model.AiPending + Model.AiErrors)">@(Model.AiPending + Model.AiErrors)</div>
+            <div class="kpi-sub">
+                @Model.AiErrors en erreur. Ouvrez le dossier, puis cliquez sur « Réessayer » ou « Analyser le CV ».
+            </div>
+        </div>
+    </div>
+
+    <div class="col-xl-3 col-md-6">
+        <div class="card kpi">
+            <div class="kpi-top">
+                <div class="kpi-icon ic-pink"><i class="bi bi-currency-dollar"></i></div>
+            </div>
+            <div class="kpi-label">Candidats hors budget</div>
+            <div class="kpi-value" data-count="@Model.BudgetOver">@Model.BudgetOver</div>
+            <div class="kpi-sub">
+                Le salaire demandé ne rentre pas dans le budget de l'offre, selon l'IA. La liste est plus bas.
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-lg-5">
+        <div class="card card-body-pad h-100">
+            <h5>Comment l'IA donne sa note</h5>
+            <p class="explain mb-2">
+                Pour chaque CV, l'IA compare le contenu aux critères requis de l'offre et donne une note de 0 à 100.
+                Chaque barre compte les CV dont la note tombe dans une tranche. Plus la barre est haute,
+                plus il y a de candidats dans cette tranche.
+            </p>
+            <div class="chart-box" style="height:260px;">
+                <canvas id="scoreChart"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-3">
+        <div class="card card-body-pad h-100">
+            <h5>Budget des candidats</h5>
+            <p class="explain mb-2">
+                Le salaire demandé par le candidat est-il dans le budget de l'offre ?
+            </p>
+            <div class="chart-box" style="height:200px;">
+                <canvas id="budgetChart"></canvas>
+            </div>
+            <ul class="legend-list">
+                <li><span class="dot-c" style="background:#17A36B;"></span> Dans le budget <span class="count">@Model.BudgetOk</span></li>
+                <li><span class="dot-c" style="background:#E8548C;"></span> Hors budget <span class="count">@Model.BudgetOver</span></li>
+                <li><span class="dot-c" style="background:#C4A8F5;"></span> Non vérifié <span class="count">@Model.BudgetUnknown</span></li>
+            </ul>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card card-body-pad h-100">
+            <h5>Score moyen par offre</h5>
+            <p class="explain mb-2">
+                Plus la barre est longue, plus les CV de cette offre ont obtenu une bonne note en moyenne.
+            </p>
+            @if (Model.AiOfferLabels.Count == 0)
+            {
+                <div class="empty">Aucun CV analysé pour le moment.</div>
+            }
+            else
+            {
+                <div class="chart-box" style="height:260px;">
+                    <canvas id="offerChart"></canvas>
+                </div>
+            }
+        </div>
+    </div>
+</div>
+
+<div class="row g-4 mb-4">
+    <div class="col-12">
+        <div class="card card-body-pad">
+            <h5>Candidats hors budget</h5>
+            <p class="explain mb-3">
+                Ces candidats demandent un salaire que l'IA juge hors budget de l'offre. Vérifiez avant de les écarter :
+                le budget peut être revu. La liste affiche les 10 notes les plus élevées.
+            </p>
+            @if (Model.OverBudget.Count == 0)
+            {
+                <div class="empty">Aucun candidat hors budget pour le moment.</div>
+            }
+            else
+            {
+                <table class="table align-middle m-0">
+                    <thead>
+                        <tr>
+                            <th>Nom</th>
+                            <th>Offre</th>
+                            <th>Salaire demandé (par mois)</th>
+                            <th>Budget maximum de l'offre</th>
+                            <th>Note IA</th>
+                            <th class="text-end"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                    @foreach (var r in Model.OverBudget)
+                    {
+                        <tr>
+                            <td>@r.FullName</td>
+                            <td>@r.Offer</td>
+                            <td>@r.Salary.ToString("N0", fr) $</td>
+                            <td>@(r.OfferMax is decimal max ? max.ToString("N0", fr) + " $" : "Non précisé")</td>
+                            <td>@(r.AiScore is int s ? s + " / 100" : "Aucune")</td>
+                            <td class="text-end">
+                                <a class="btn btn-outline-secondary btn-sm"
+                                   asp-controller="Applications" asp-action="Details" asp-route-id="@r.Id">Voir</a>
+                            </td>
+                        </tr>
+                    }
+                    </tbody>
+                </table>
+            }
         </div>
     </div>
 </div>
@@ -430,7 +593,12 @@
             eduLabels: @Html.Raw(JsonSerializer.Serialize(Model.EduLabels)),
             eduCounts: @Html.Raw(JsonSerializer.Serialize(Model.EduCounts)),
             expLabels: @Html.Raw(JsonSerializer.Serialize(Model.ExpLabels)),
-            expCounts: @Html.Raw(JsonSerializer.Serialize(Model.ExpCounts))
+            expCounts: @Html.Raw(JsonSerializer.Serialize(Model.ExpCounts)),
+            aiBandLabels: @Html.Raw(JsonSerializer.Serialize(Model.AiBandLabels)),
+            aiBandCounts: @Html.Raw(JsonSerializer.Serialize(Model.AiBandCounts)),
+            budgetCounts: @Html.Raw(JsonSerializer.Serialize(new[] { Model.BudgetOk, Model.BudgetOver, Model.BudgetUnknown })),
+            aiOfferLabels: @Html.Raw(JsonSerializer.Serialize(Model.AiOfferLabels)),
+            aiOfferAverages: @Html.Raw(JsonSerializer.Serialize(Model.AiOfferAverages))
         };
 
         var pink = '#E8548C', purple = '#8A4FE0', lilac = '#C4A8F5', peach = '#F59E5B',
@@ -663,6 +831,84 @@
                 }
             });
 
+            // Notes de l'IA par tranche
+            new Chart(document.getElementById('scoreChart'), {
+                type: 'bar',
+                data: {
+                    labels: data.aiBandLabels,
+                    datasets: [{
+                        label: 'CV',
+                        data: data.aiBandCounts,
+                        backgroundColor: function (c) { return gradient(c.chart, 'rgba(232, 84, 140, 0.9)', 'rgba(138, 79, 224, 0.9)'); },
+                        borderRadius: 12,
+                        maxBarThickness: 48
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        x: { grid: { display: false }, title: { display: true, text: 'Note sur 100' } },
+                        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: grid } }
+                    }
+                },
+                plugins: [valueLabels]
+            });
+
+            // Budget des candidats
+            new Chart(document.getElementById('budgetChart'), {
+                type: 'doughnut',
+                data: {
+                    labels: ['Dans le budget', 'Hors budget', 'Non vérifié'],
+                    datasets: [{
+                        data: data.budgetCounts,
+                        backgroundColor: [green, pink, lilac],
+                        borderWidth: 0,
+                        hoverOffset: 8
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    cutout: '70%',
+                    plugins: {
+                        legend: { display: false },
+                        tooltip: { callbacks: { label: function (c) { return c.label + ' : ' + c.parsed + ' candidat(s)'; } } }
+                    }
+                }
+            });
+
+            // Score moyen par offre
+            if (data.aiOfferLabels.length > 0) {
+                new Chart(document.getElementById('offerChart'), {
+                    type: 'bar',
+                    data: {
+                        labels: data.aiOfferLabels,
+                        datasets: [{
+                            data: data.aiOfferAverages,
+                            backgroundColor: function (c) { return palette[c.dataIndex % palette.length]; },
+                            borderRadius: 12,
+                            maxBarThickness: 26
+                        }]
+                    },
+                    options: {
+                        indexAxis: 'y',
+                        responsive: true,
+                        maintainAspectRatio: false,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            x: { beginAtZero: true, max: 100, grid: { color: grid } },
+                            y: { grid: { display: false } }
+                        }
+                    },
+                    plugins: [valueLabels]
+                });
+            }
+
+            // Postes
+            buildRoles('y');
+
             // Entonnoir
             new Chart(document.getElementById('funnelChart'), {
                 type: 'bar',
@@ -725,9 +971,6 @@
                     charts.status.update();
                 });
             });
-
-            // Postes
-            buildRoles('y');
 
             // Salaires
             new Chart(document.getElementById('salaryChart'), {

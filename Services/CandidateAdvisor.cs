@@ -3,44 +3,81 @@ using Recrutement.Models;
 
 namespace Recrutement.Services;
 
-// Une ligne du tableau : une note, comparée à la moyenne des embauchés
-public record ScoreRow(string Name, int CandidateScore, double HiredAverage, string Verdict);
-
-// Le résultat d'une aide, avec son nom et sa fiabilité
-public record ModelResult(string ModelName, string Headline, string Explanation, string Reliability);
-
-public record CandidateInsight(
-    bool Ready,
-    List<string> Missing,
-    List<ScoreRow> Rows,
-    List<ModelResult> Models);
-
 public class CandidateAdvisor(MlAnalysisService ml)
 {
-    // Écart en points à partir duquel on dit « au-dessus » ou « en dessous »
-    private const double Margin = 5;
-
-    // Les moteurs ML.NET ne sont pas faits pour être utilisés en parallèle
-    private readonly object _gate = new();
+    private static readonly string[] ScoreNames =
+    {
+        "Habileté", "Test d'aptitude", "Test technique", "Communication", "Entrevue"
+    };
 
     public CandidateInsight Analyze(JobApplication app)
     {
         var missing = new List<string>();
-        if (app.SkillScore is null) missing.Add("habileté");
-        if (app.AptitudeTestScore is null) missing.Add("test d'aptitude");
-        if (app.TechnicalTestScore is null) missing.Add("test technique");
-        if (app.CommunicationScore is null) missing.Add("communication");
-        if (app.InterviewScore is null) missing.Add("entrevue");
-        if (app.YearsExperience is null) missing.Add("années d'expérience");
-        if (string.IsNullOrEmpty(app.EducationLevel)) missing.Add("niveau d'études");
-        if (string.IsNullOrEmpty(app.JobRole)) missing.Add("poste de l'offre");
+        if (app.SkillScore is null) missing.Add("Habileté");
+        if (app.AptitudeTestScore is null) missing.Add("Test d'aptitude");
+        if (app.TechnicalTestScore is null) missing.Add("Test technique");
+        if (app.CommunicationScore is null) missing.Add("Communication");
+        if (app.InterviewScore is null) missing.Add("Entrevue");
+        if (app.YearsExperience is null) missing.Add("Années d'expérience");
+        if (string.IsNullOrWhiteSpace(app.EducationLevel)) missing.Add("Niveau d'études");
+        if (string.IsNullOrWhiteSpace(app.JobRole)) missing.Add("Poste");
 
         if (missing.Count > 0)
-            return new CandidateInsight(false, missing, new List<ScoreRow>(), new List<ModelResult>());
+        {
+            return new CandidateInsight(false, missing, null, null, null, null, Array.Empty<ScoreRow>());
+        }
 
         var result = ml.GetOrRun();
 
-        var values = new[]
+        // Ordre des paramètres : celui de ML/CandidateRecord.cs
+        // Gender, Age, Location ne sont pas des entrées des modèles : valeurs neutres.
+        var record = new CandidateRecord(
+            "",                                              // Gender (non utilisé)
+            0f,                                              // Age (non utilisé)
+            app.EducationLevel!,                             // EducationLevel
+            (float)app.YearsExperience!.Value,               // ExperienceYears
+            (float)app.SkillScore!.Value,                    // SkillScore
+            (float)app.AptitudeTestScore!.Value,             // AptitudeTestScore
+            (float)app.TechnicalTestScore!.Value,            // TechnicalTestScore
+            (float)app.CommunicationScore!.Value,            // CommunicationScore
+            (float)app.CertificationsCount,                  // CertificationsCount
+            (float)app.PreviousCompanies,                    // PreviousCompanies
+            (float)app.InterviewScore!.Value,                // InterviewScore
+            "",                                              // Location (non utilisé)
+            app.JobRole!,                                    // JobRole
+            (float)(app.ExpectedSalary * 12m),               // ExpectedSalary (annuel)
+            false);                                          // HiringDecision (inconnu pour un nouveau candidat)
+
+        // 1. Chance d'embauche
+        double chance = Convert.ToDouble(ml.Tree.PredictProbability(record));
+        int hirePct = (int)Math.Round(Math.Clamp(chance, 0, 1) * 100);
+        string level = hirePct >= 70 ? "Chance élevée" : hirePct >= 40 ? "Chance moyenne" : "Chance faible";
+        int hireReliability = (int)Math.Round(ToPercent(Convert.ToDouble(result.TreeAccuracy)));
+        var hire = new HireCard(hirePct, level, hireReliability);
+
+        // 2. Dossiers les plus proches
+        var knn = ml.Knn.Predict(record, 5);
+        var hiredFlags = knn.Neighbours.Select(n => n.Hired).ToList();
+        var similar = new SimilarCard(hiredFlags, hiredFlags.Count(h => h));
+
+        // 3. Type de profil
+        int groupIndex = Convert.ToInt32(ml.Cluster.Assign(record));
+        var clusters = result.Clusters.OrderBy(c => Convert.ToInt32(c.Id)).ToList();
+        var rates = clusters
+            .Select(c => (int)Math.Round(ToPercent(Convert.ToDouble(c.HiredShare))))
+            .ToList();
+        int myRate = groupIndex < rates.Count ? rates[groupIndex] : 0;
+        var group = new GroupCard(groupIndex + 1, rates, myRate, rates.Count);
+
+        // 4. Salaire
+        decimal demanded = app.ExpectedSalary * 12m;
+        decimal estimated = Convert.ToDecimal(ml.Salary.Predict(record));
+        int diff = estimated > 0 ? (int)Math.Round((demanded - estimated) / estimated * 100m) : 0;
+        var salary = new SalaryCard(demanded, estimated, diff);
+
+        // 5. Comparaison des notes
+        var averages = ml.ScoreAverages.ToList();
+        int[] candidateScores =
         {
             app.SkillScore!.Value,
             app.AptitudeTestScore!.Value,
@@ -48,106 +85,35 @@ public class CandidateAdvisor(MlAnalysisService ml)
             app.CommunicationScore!.Value,
             app.InterviewScore!.Value
         };
-
-        var rows = ml.ScoreAverages
-            .Select((avg, i) => new ScoreRow(avg.Name, values[i], avg.Hired, Verdict(values[i], avg.Hired)))
+        var scores = ScoreNames
+            .Select((name, i) => new ScoreRow(
+                name,
+                candidateScores[i],
+                i < averages.Count ? Convert.ToDouble(averages[i].Hired) : 0))
             .ToList();
 
-        // Le salaire des données est annuel : on convertit le salaire mensuel demandé
-        double annualSalary = (double)app.ExpectedSalary * 12;
-
-        var record = new CandidateRecord(
-            Gender: "",
-            Age: 0,
-            EducationLevel: app.EducationLevel!,
-            ExperienceYears: app.YearsExperience!.Value,
-            SkillScore: app.SkillScore!.Value,
-            AptitudeTestScore: app.AptitudeTestScore!.Value,
-            TechnicalTestScore: app.TechnicalTestScore!.Value,
-            CommunicationScore: app.CommunicationScore!.Value,
-            CertificationsCount: app.CertificationsCount ?? 0,
-            PreviousCompanies: app.PreviousCompanies ?? 0,
-            InterviewScore: app.InterviewScore!.Value,
-            Location: "",
-            JobRole: app.JobRole!,
-            ExpectedSalary: (float)annualSalary,
-            HiringDecision: false);
-
-        List<ModelResult> models;
-        lock (_gate)
-        {
-            models = new List<ModelResult>
-            {
-                TreeResult(record, result),
-                KnnResult(record, result),
-                ClusterResult(record, result),
-                SalaryResult(record, app, annualSalary, result)
-            };
-        }
-
-        return new CandidateInsight(true, missing, rows, models);
+        return new CandidateInsight(true, Array.Empty<string>(), hire, similar, group, salary, scores);
     }
 
-    private ModelResult TreeResult(CandidateRecord r, MlAnalysisResult res)
-    {
-        double p = ml.Tree!.PredictProbability(r);
-        return new ModelResult(
-            "Arbre de décision",
-            $"Chance d'embauche estimée : {p:P0}",
-            "Le modèle compare ce profil à tous les candidats des données et estime la probabilité d'embauche.",
-            $"Fiabilité bonne : il a raison pour environ {res.TreeAccuracy:P0} des candidats de test.");
-    }
-
-    private ModelResult KnnResult(CandidateRecord r, MlAnalysisResult res)
-    {
-        var knn = ml.Knn!.Predict(r);
-        int hired = knn.Neighbours.Count(n => n.Hired);
-        string decisions = string.Join(", ", knn.Neighbours.Select(n => n.Hired ? "embauché" : "refusé"));
-
-        return new ModelResult(
-            "KNN (profils les plus proches)",
-            $"Sur les {knn.Neighbours.Count} profils les plus proches, {hired} ont été embauchés",
-            $"Décisions de ces profils : {decisions}.",
-            $"Fiabilité bonne : il a raison pour environ {res.KnnAccuracy:P0} des candidats de test.");
-    }
-
-    private ModelResult ClusterResult(CandidateRecord r, MlAnalysisResult res)
-    {
-        int group = ml.Cluster!.Assign(r) + 1;
-        var profile = res.Clusters.FirstOrDefault(c => c.Id == group - 1);
-        string rate = profile is null
-            ? ""
-            : $" Les candidats de ce profil ont été embauchés à {profile.HiredShare:P0}.";
-
-        return new ModelResult(
-            "K-means (profils types)",
-            $"Ce candidat appartient au profil {group} sur 4",
-            "Le modèle regroupe les candidats qui se ressemblent." + rate,
-            "Fiabilité faible : les 4 profils se ressemblent beaucoup.");
-    }
-
-    private ModelResult SalaryResult(CandidateRecord r, JobApplication app, double annualSalary, MlAnalysisResult res)
-    {
-        float estimate = ml.Salary!.Predict(r);
-        double diff = estimate - annualSalary;
-
-        string comparison = Math.Abs(diff) < 1
-            ? "Le candidat demande à peu près ce que le modèle estime pour ce profil."
-            : diff > 0
-                ? $"Le candidat demande {diff:N0} $ de moins que l'estimation du modèle."
-                : $"Le candidat demande {-diff:N0} $ de plus que l'estimation du modèle.";
-
-        return new ModelResult(
-            "Régression linéaire (salaire annuel)",
-            $"Salaire estimé pour ce profil : {estimate:N0} $ par année",
-            $"Le candidat demande {app.ExpectedSalary:N0} $ par mois, soit {annualSalary:N0} $ par année. {comparison}",
-            $"Fiabilité très faible : en moyenne, l'estimation se trompe d'environ {res.SalaryMae:N0} $. À utiliser avec prudence.");
-    }
-
-    private static string Verdict(int candidate, double hiredAverage)
-    {
-        if (candidate >= hiredAverage + Margin) return "Au-dessus des embauchés";
-        if (candidate <= hiredAverage - Margin) return "En dessous des embauchés";
-        return "Proche des embauchés";
-    }
+    // Certains résultats sont écrits en fraction (0,90) et d'autres en pourcentage (90)
+    private static double ToPercent(double value) => value <= 1 ? value * 100 : value;
 }
+
+public record CandidateInsight(
+    bool Ready,
+    IReadOnlyList<string> Missing,
+    HireCard? Hire,
+    SimilarCard? Similar,
+    GroupCard? Group,
+    SalaryCard? Salary,
+    IReadOnlyList<ScoreRow> Scores);
+
+public record HireCard(int Percent, string Level, int Reliability);
+
+public record SimilarCard(IReadOnlyList<bool> Hired, int HiredCount);
+
+public record GroupCard(int Number, IReadOnlyList<int> Rates, int Rate, int TotalGroups);
+
+public record SalaryCard(decimal Demanded, decimal Estimated, int DiffPercent);
+
+public record ScoreRow(string Name, int Candidate, double Average);

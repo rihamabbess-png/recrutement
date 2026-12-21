@@ -126,5 +126,29 @@ public class ApplicationsController(
         return PhysicalFile(path, "application/pdf");
     }
 
+    // Supprime une candidature et son fichier CV
+    [HttpPost, ValidateAntiForgeryToken]
+    public async Task<IActionResult> Delete(int id)
+    {
+        var app = await db.JobApplications.FindAsync(id);
+        if (app is null) return NotFound();
+
+        var cvPath = Path.Combine(env.ContentRootPath, app.CvFilePath);
+        db.JobApplications.Remove(app);
+        await db.SaveChangesAsync();
+
+        try
+        {
+            if (System.IO.File.Exists(cvPath)) System.IO.File.Delete(cvPath);
+            TempData["Success"] = "Candidature supprimée.";
+        }
+        catch (IOException)
+        {
+            TempData["Warning"] = "La candidature est supprimée, mais le fichier du CV n'a pas pu être effacé. Il peut être supprimé manuellement dans App_Data/cvs.";
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
     private static int? Clamp(int? value) => value is null ? null : Math.Clamp(value.Value, 0, 100);
 }

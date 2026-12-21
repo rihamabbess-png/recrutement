@@ -1,182 +1,342 @@
-@using System.Text.Json
 @model Recrutement.ML.MlAnalysisResult
 @{
-    ViewData["Title"] = "Analyse";
+    ViewData["Title"] = "Analyse des candidatures";
+    var fr = new System.Globalization.CultureInfo("fr-CA");
 
-    int totalSize = Model.Clusters.Sum(x => x.Size);
-    double hireRate = totalSize == 0 ? 0 : Model.Clusters.Sum(x => x.HiredShare * x.Size) / totalSize;
-    int baselineOutOf100 = (int)Math.Round((1 - hireRate) * 100);
-    int modelOutOf100 = (int)Math.Round(Model.TreeAccuracy * 100);
-    int removed = Model.Cleaning.RawRows - Model.Cleaning.FinalRows;
+    // Les valeurs peuvent être écrites en fraction (0,25) ou en pourcentage (25)
+    double Frac(double v) => v > 1 ? v / 100.0 : v;
 
-    var chartData = new
-    {
-        compare = new
-        {
-            labels = new[] { "Sans modèle (toujours « non »)", "Avec notre modèle" },
-            values = new[] { baselineOutOf100, modelOutOf100 }
-        },
-        profiles = new
-        {
-            labels = Model.Clusters.Select(x => $"Profil {x.Id + 1}").ToArray(),
-            hired = Model.Clusters.Select(x => Math.Round(x.HiredShare * 100, 1)).ToArray()
-        }
-    };
+    var clusters = Model.Clusters.OrderBy(c => Convert.ToInt32(c.Id)).ToList();
+    double totalSize = clusters.Sum(c => Convert.ToDouble(c.Size));
+
+    double hireRate = totalSize == 0
+        ? 0
+        : clusters.Sum(c => Convert.ToDouble(c.Size) * Frac(Convert.ToDouble(c.HiredShare))) / totalSize;
+    int hirePct = (int)Math.Round(hireRate * 100);
+
+    // Moyennes de tous les dossiers, pondérées par la taille des groupes
+    double wExp = totalSize == 0 ? 0 : clusters.Sum(c => Convert.ToDouble(c.Size) * Convert.ToDouble(c.AvgExperience)) / totalSize;
+    double wSkill = totalSize == 0 ? 0 : clusters.Sum(c => Convert.ToDouble(c.Size) * Convert.ToDouble(c.AvgSkill)) / totalSize;
+    double wInterview = totalSize == 0 ? 0 : clusters.Sum(c => Convert.ToDouble(c.Size) * Convert.ToDouble(c.AvgInterview)) / totalSize;
+    double maxExp = Math.Max(clusters.Max(c => Convert.ToDouble(c.AvgExperience)), 0.0001);
+
+    int total = Model.TrainCount + Model.TestCount;
+    int hiredTotal = (int)Math.Round(hireRate * total);
+
+    double precision = Frac(Convert.ToDouble(Model.TreePrecision));
+    double recall = Frac(Convert.ToDouble(Model.TreeRecall));
+    int precisionPct = (int)Math.Round(precision * 100);
+    int recallPct = (int)Math.Round(recall * 100);
+
+    // Sur 100 candidats
+    double hiredPer100 = 100 * hireRate;
+    double truePos = recall * hiredPer100;
+    double flagged = precision > 0 ? truePos / precision : 0;
+    double falsePos = Math.Max(0, flagged - truePos);
+    double falseNeg = Math.Max(0, hiredPer100 - truePos);
+    int iTp = (int)Math.Round(truePos);
+    int iFp = (int)Math.Round(falsePos);
+    int iFn = (int)Math.Round(falseNeg);
+    int iTn = Math.Max(0, 100 - iTp - iFp - iFn);
+    int iFlag = iTp + iFp;
+
+    // Repère pour la phrase de conclusion
+    int minRate = clusters.Min(c => (int)Math.Round(Frac(Convert.ToDouble(c.HiredShare)) * 100));
+    int maxRate = clusters.Max(c => (int)Math.Round(Frac(Convert.ToDouble(c.HiredShare)) * 100));
 }
 
-<h2 class="page-title">Analyse des candidatures</h2>
+<style>
+    .kicker { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #9A93B0; }
+    .big-title { font-weight: 800; color: #2D1B69; font-size: 1.15rem; margin: 4px 0 2px; }
+    .big-num { font-size: 2.2rem; font-weight: 800; color: #2D1B69; line-height: 1.1; }
+    .explain { font-size: 0.88rem; color: #6F6890; line-height: 1.55; margin: 12px 0 0; }
+    .sub-explain { font-size: 0.8rem; color: #8E88A6; line-height: 1.45; margin: 4px 0 0; }
 
-<div class="card">
-    <div class="card-body-pad">
-        <p class="mb-2">
-            Cette page explique ce que les données permettent de prévoir, et ce qu'elles ne permettent pas.
-        </p>
-        <p class="text-muted mb-0">
-            Les résultats illustrent la méthode. Ils ne doivent jamais servir à refuser un candidat automatiquement.
-        </p>
-    </div>
-</div>
+    .dots { display: grid; grid-template-columns: repeat(10, 1fr); gap: 7px; margin: 16px 0; }
+    .dot { aspect-ratio: 1 / 1; border-radius: 50%; }
+    .dot.tp { background: #17A36B; }
+    .dot.fn { background: #E8548C; }
+    .dot.fp { background: #E9873F; }
+    .dot.tn { background: #E6E0F2; }
 
-<div class="row g-3 mt-1">
-    <div class="col-lg-6">
-        <div class="card h-100"><div class="card-body-pad">
-            <span class="badge bg-danger mb-2">Non fiable</span>
-            <h5>Le salaire attendu ne se prévoit pas</h5>
-            <p class="mb-0">
-                À partir du profil d'un candidat, le modèle ne peut pas estimer son salaire attendu.
-                Il se trompe en moyenne d'environ @Model.SalaryMae.ToString("N0") $.
-                Il n'est donc pas utilisé pour fixer une offre.
-            </p>
-        </div></div>
-    </div>
+    .legend-line { display: flex; flex-direction: column; gap: 8px; font-size: 0.86rem; color: #3A3355; font-weight: 600; }
+    .legend-line div { display: flex; align-items: center; gap: 10px; }
+    .legend-line i { width: 12px; height: 12px; border-radius: 50%; display: inline-block; flex: 0 0 12px; }
+    .legend-line b { margin-left: auto; color: #2D1B69; font-weight: 800; }
 
-    <div class="col-lg-6">
-        <div class="card h-100"><div class="card-body-pad">
-            <span class="badge bg-success mb-2">Utile comme aide</span>
-            <h5>Le modèle d'embauche distingue bien les profils</h5>
-            <p class="mb-0">
-                Sur 100 candidats, le modèle a raison pour environ <strong>@modelOutOf100</strong>.
-                En disant « non » à tout le monde, on aurait raison pour environ <strong>@baselineOutOf100</strong>.
-                Il aide donc à trier les dossiers, sans remplacer le jugement du recruteur.
-            </p>
-        </div></div>
-    </div>
+    .gauge-row { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+    .gauge-row svg { flex: 0 0 130px; }
 
-    <div class="col-lg-6">
-        <div class="card h-100"><div class="card-body-pad">
-            <span class="badge bg-warning text-dark mb-2">Peu de différence</span>
-            <h5>Les 4 profils types se ressemblent</h5>
-            <p class="mb-0">
-                Le regroupement automatique ne trouve pas de groupes nettement différents.
-                Le taux d'embauche est presque le même dans chaque profil (entre
-                @Model.Clusters.Min(x => x.HiredShare).ToString("P0") et
-                @Model.Clusters.Max(x => x.HiredShare).ToString("P0")).
-            </p>
-        </div></div>
-    </div>
+    .rate-row { display: grid; grid-template-columns: 80px 1fr 110px; align-items: center; gap: 12px; margin-bottom: 14px; }
+    .rate-label { font-weight: 700; color: #3A3355; font-size: 0.88rem; }
+    .rate-track { position: relative; height: 14px; background: #F1EEF7; border-radius: 999px; }
+    .rate-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #F06A9B, #9B6CF0); }
+    .rate-num { font-weight: 800; color: #2D1B69; font-size: 0.88rem; text-align: right; }
+    .ref-mark { position: absolute; top: -5px; bottom: -5px; width: 3px; background: #2D1B69; border-radius: 2px; transform: translateX(-50%); }
 
-    <div class="col-lg-6">
-        <div class="card h-100"><div class="card-body-pad">
-            <span class="badge bg-secondary mb-2">À savoir</span>
-            <h5>Les données semblent fictives</h5>
-            <p class="mb-0">
-                Certaines combinaisons de notes sont peu réalistes. Les résultats sont donc
-                une démonstration de la méthode, pas une prévision sur de vraies personnes.
-            </p>
-        </div></div>
-    </div>
-</div>
+    .group-card { height: 100%; }
+    .group-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+    .group-badge { width: 40px; height: 40px; border-radius: 14px; display: grid; place-items: center; color: #fff; font-weight: 800; background: linear-gradient(135deg, #F06A9B, #9B6CF0); }
+    .group-share { font-size: 0.8rem; color: #8E88A6; font-weight: 700; }
+    .fact { margin-top: 14px; padding: 12px 14px; border-radius: 16px; background: #F7F4FC; }
+    .fact-top { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 700; color: #3A3355; }
+    .fact-top b { color: #2D1B69; font-weight: 800; }
+    .mini-track { position: relative; height: 9px; background: #E6E0F2; border-radius: 999px; margin-top: 7px; }
+    .mini-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #F06A9B, #9B6CF0); }
+    .use-box { margin-top: 14px; padding: 12px 14px; border-radius: 16px; background: #FDF1F7; font-size: 0.85rem; color: #6A2F50; line-height: 1.5; }
 
-<div class="row g-3 mt-1">
-    <div class="col-lg-6">
-        <div class="card"><div class="card-body-pad">
-            <h5 class="mb-3">Notre modèle face à une simple supposition</h5>
-            <canvas id="compareChart" height="200"></canvas>
-            <p class="text-muted small mt-2 mb-0">Plus la barre est haute, plus la prédiction est juste.</p>
-        </div></div>
-    </div>
-    <div class="col-lg-6">
-        <div class="card"><div class="card-body-pad">
-            <h5 class="mb-3">Taux d'embauche par profil</h5>
-            <canvas id="profileChart" height="200"></canvas>
-            <p class="text-muted small mt-2 mb-0">Dans les données, les profils ont presque le même taux d'embauche.</p>
-        </div></div>
-    </div>
-</div>
+    .kpi-icon { width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; font-size: 1.25rem; }
+    .ic-lilac { background: #EFE8FD; color: #8A4FE0; }
+    .ic-pink { background: #FDE7F1; color: #E8548C; }
+    .ic-green { background: #DDF6EA; color: #17A36B; }
+</style>
 
-<div class="card mt-3">
-    <div class="card-body-pad">
-        <h5 class="mb-2">Comment utiliser cette information</h5>
-        <ul class="mb-0">
-            <li>Le modèle peut signaler les dossiers qui ressemblent à des embauches passées.</li>
-            <li>Il ne doit jamais refuser un candidat seul : le recruteur décide toujours.</li>
-            <li>Le salaire attendu se discute avec le candidat, il n'est pas prédit par la machine.</li>
-        </ul>
-    </div>
-</div>
+<!-- En-tête -->
+<section class="mb-4">
+    <h1 class="hero-title">Analyse des candidatures</h1>
+    <p class="hero-sub mt-2">Ce que les décisions d'embauche passées nous apprennent, en un coup d'œil.</p>
+</section>
 
-<details class="card mt-3">
-    <summary class="card-body-pad fw-semibold" style="cursor: pointer;">
-        Détails techniques (pour les spécialistes)
-    </summary>
-    <div class="card-body-pad pt-0">
-        <p class="mb-1"><strong>Données :</strong> @Model.TrainCount.ToString("N0") candidats pour apprendre, @Model.TestCount.ToString("N0") pour tester. @removed.ToString("N0") lignes en double ou incomplètes ont été retirées sur @Model.Cleaning.RawRows.ToString("N0").</p>
-        <p class="mb-1"><strong>Régression du salaire :</strong> R² = @Model.SalaryRSquared.ToString("F3") (0 = aucune prévision utile), erreur moyenne (RMSE) = @Model.SalaryRmse.ToString("N0") $.</p>
-        <p class="mb-1"><strong>Arbre de décision :</strong> exactitude @Model.TreeAccuracy.ToString("P1"), précision @Model.TreePrecision.ToString("P1"), rappel @Model.TreeRecall.ToString("P1"), F1 = @Model.TreeF1.ToString("F3"), AUC = @Model.TreeAuc.ToString("F3").</p>
-        <p class="mb-1"><strong>KNN (5 voisins) :</strong> exactitude @Model.KnnAccuracy.ToString("P1"), précision @Model.KnnPrecision.ToString("P1"), rappel @Model.KnnRecall.ToString("P1") (mesuré sur 500 candidats de test).</p>
-        <p class="mb-3"><strong>K-means (4 groupes) :</strong> distance moyenne = @Model.ClusterAverageDistance.ToString("F3"), indice Davies-Bouldin = @Model.ClusterDaviesBouldin.ToString("F3") (plus il est bas, mieux les groupes sont séparés).</p>
-
-        <div class="table-responsive">
-            <table class="table table-sm align-middle">
-                <thead>
-                    <tr>
-                        <th>Profil</th>
-                        <th>Candidats</th>
-                        <th>Embauchés</th>
-                        <th>Expérience moy. (ans)</th>
-                        <th>Compétence moy.</th>
-                        <th>Entrevue moy.</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @foreach (var p in Model.Clusters)
-                    {
-                        <tr>
-                            <td>Profil @(p.Id + 1)</td>
-                            <td>@p.Size.ToString("N0")</td>
-                            <td>@p.HiredShare.ToString("P1")</td>
-                            <td>@p.AvgExperience.ToString("F1")</td>
-                            <td>@p.AvgSkill.ToString("F1")</td>
-                            <td>@p.AvgInterview.ToString("F1")</td>
-                        </tr>
-                    }
-                </tbody>
-            </table>
+<!-- Chiffres clés -->
+<div class="row g-4 mb-4">
+    <div class="col-md-4">
+        <div class="card card-body-pad h-100">
+            <div class="d-flex align-items-center gap-3">
+                <div class="kpi-icon ic-lilac"><i class="bi bi-folder2-open"></i></div>
+                <div class="kicker">Dossiers analysés</div>
+            </div>
+            <div class="big-num mt-3" data-count="@total">@total.ToString("N0", fr)</div>
+            <p class="explain">Anciennes candidatures dont la décision finale est connue. Elles servent de référence.</p>
         </div>
     </div>
-</details>
+    <div class="col-md-4">
+        <div class="card card-body-pad h-100">
+            <div class="d-flex align-items-center gap-3">
+                <div class="kpi-icon ic-green"><i class="bi bi-person-check"></i></div>
+                <div class="kicker">Candidats retenus</div>
+            </div>
+            <div class="big-num mt-3" data-count="@hiredTotal">@hiredTotal.ToString("N0", fr)</div>
+            <p class="explain">Soit environ @hirePct candidats sur 100 dans les anciens dossiers.</p>
+        </div>
+    </div>
+    <div class="col-md-4">
+        <div class="card card-body-pad h-100">
+            <div class="d-flex align-items-center gap-3">
+                <div class="kpi-icon ic-pink"><i class="bi bi-diagram-3"></i></div>
+                <div class="kicker">Groupes de dossiers</div>
+            </div>
+            <div class="big-num mt-3" data-count="@clusters.Count">@clusters.Count</div>
+            <p class="explain">Familles de dossiers qui ont une expérience et des notes proches. Voir le détail plus bas.</p>
+        </div>
+    </div>
+</div>
+
+<!-- Ce qu'il faut retenir + taux par groupe -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-5">
+        <div class="card card-body-pad h-100">
+            <div class="kicker">À retenir</div>
+            <div class="big-title">Comment utiliser cette page</div>
+            <p class="explain">
+                Un groupe rassemble des dossiers dont l'expérience et les notes se ressemblent.
+                Il permet de voir quel type de candidatures vous recevez le plus souvent.
+            </p>
+            <p class="explain">
+                Le taux d'embauche indique combien de dossiers de ce groupe ont été retenus, sur 100.
+                Sur l'ensemble des dossiers, la moyenne est de @hirePct sur 100, et les groupes vont de @minRate à @maxRate sur 100.
+            </p>
+            <p class="explain">
+                Pour décider d'un candidat, lisez d'abord ses notes et son entrevue.
+                Le groupe sert à situer le candidat parmi les autres, pas à le classer à lui seul.
+            </p>
+        </div>
+    </div>
+
+    <div class="col-lg-7">
+        <div class="card card-body-pad h-100">
+            <div class="kicker">Taux d'embauche par groupe</div>
+            <div class="big-title">Sur 100 dossiers de chaque groupe, combien ont été retenus</div>
+            <p class="sub-explain">La barre foncée marque la moyenne de tous les dossiers.</p>
+            <div class="mt-3">
+                @for (int k = 0; k < clusters.Count; k++)
+                {
+                    int rate = (int)Math.Round(Frac(Convert.ToDouble(clusters[k].HiredShare)) * 100);
+                    <div class="rate-row">
+                        <span class="rate-label">Groupe @(k + 1)</span>
+                        <div class="rate-track">
+                            <div class="rate-fill" style="width:@rate%;"></div>
+                            <span class="ref-mark" style="left:@hirePct%;"></span>
+                        </div>
+                        <span class="rate-num">@rate sur 100</span>
+                    </div>
+                }
+            </div>
+            <p class="sub-explain">L'échelle va de 0 à 100 pour que les écarts restent visibles tels qu'ils sont.</p>
+        </div>
+    </div>
+</div>
+
+<!-- Sur 100 candidats et précision de l'outil -->
+<div class="row g-4 mb-4">
+    <div class="col-lg-6">
+        <div class="card card-body-pad h-100">
+            <div class="kicker">Sur 100 candidats</div>
+            <div class="big-title">Ce que l'outil signalerait</div>
+            <div class="dots">
+                @for (int i = 0; i < 100; i++)
+                {
+                    string cls = i < iTp ? "tp"
+                        : i < iTp + iFn ? "fn"
+                        : i < iTp + iFn + iFp ? "fp"
+                        : "tn";
+                    <span class="dot @cls"></span>
+                }
+            </div>
+            <div class="legend-line">
+                <div><i style="background:#17A36B"></i> Embauchés repérés par l'outil <b>@iTp</b></div>
+                <div><i style="background:#E8548C"></i> Embauchés non repérés <b>@iFn</b></div>
+                <div><i style="background:#E9873F"></i> Signalés mais non embauchés <b>@iFp</b></div>
+                <div><i style="background:#E6E0F2"></i> Écartés comme non retenus <b>@iTn</b></div>
+            </div>
+            <p class="explain">
+                Sur 100 candidats, l'outil en signalerait @iFlag comme de bons profils.
+                Parmi eux, @iTp ont réellement été embauchés.
+            </p>
+        </div>
+    </div>
+
+    <div class="col-lg-6">
+        <div class="card card-body-pad h-100">
+            <div class="kicker">Précision de l'outil</div>
+            <div class="big-title">Comment l'utiliser dans le tri</div>
+
+            <div class="gauge-row">
+                <svg viewBox="0 0 200 118" width="130">
+                    <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#EEEAF6" stroke-width="16" stroke-linecap="round" />
+                    <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#17A36B" stroke-width="16"
+                          stroke-linecap="round" pathLength="100" stroke-dasharray="@precisionPct 100" />
+                    <text x="100" y="92" text-anchor="middle" font-size="34" font-weight="800" fill="#2D1B69">@precisionPct%</text>
+                </svg>
+                <div>
+                    <div class="fw-bold" style="color:#2D1B69;">Quand l'outil signale un bon profil</div>
+                    <div class="explain mt-1" style="margin-top:4px !important;">Il a raison pour @precisionPct candidats sur 100 signalés.</div>
+                </div>
+            </div>
+
+            <div class="gauge-row">
+                <svg viewBox="0 0 200 118" width="130">
+                    <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#EEEAF6" stroke-width="16" stroke-linecap="round" />
+                    <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#5B8DEF" stroke-width="16"
+                          stroke-linecap="round" pathLength="100" stroke-dasharray="@recallPct 100" />
+                    <text x="100" y="92" text-anchor="middle" font-size="34" font-weight="800" fill="#2D1B69">@recallPct%</text>
+                </svg>
+                <div>
+                    <div class="fw-bold" style="color:#2D1B69;">Parmi les candidats retenus</div>
+                    <div class="explain mt-1" style="margin-top:4px !important;">L'outil en aurait repéré @recallPct sur 100 dès le départ.</div>
+                </div>
+            </div>
+
+            <p class="explain">
+                Utilisation conseillée : classer les nouveaux dossiers pour lire en premier ceux qui ressemblent aux candidats retenus.
+                La décision finale revient toujours au recruteur.
+            </p>
+        </div>
+    </div>
+</div>
+
+<!-- Les groupes -->
+<div class="row g-4 mb-4">
+    <div class="col-12">
+        <div class="kicker mb-1">Les groupes de dossiers</div>
+        <div class="big-title">Qui sont-ils, combien ils sont et ce qu'ils donnent</div>
+        <p class="sub-explain">
+            Chaque carte répond à trois questions : quelle part des candidatures ce groupe représente,
+            combien de ses dossiers ont été retenus, et à quoi ressemble en moyenne un candidat de ce groupe.
+            La barre foncée sur chaque mesure montre la moyenne de tous les dossiers.
+        </p>
+    </div>
+
+    @for (int k = 0; k < clusters.Count; k++)
+    {
+        var c = clusters[k];
+        double size = Convert.ToDouble(c.Size);
+        int sharePct = totalSize == 0 ? 0 : (int)Math.Round(size / totalSize * 100);
+        int ratePct = (int)Math.Round(Frac(Convert.ToDouble(c.HiredShare)) * 100);
+        int delta = ratePct - hirePct;
+
+        double exp = Convert.ToDouble(c.AvgExperience);
+        double skill = Convert.ToDouble(c.AvgSkill);
+        double interview = Convert.ToDouble(c.AvgInterview);
+
+        int expW = (int)Math.Min(100, Math.Round(exp / maxExp * 100));
+        int expMark = (int)Math.Min(100, Math.Round(wExp / maxExp * 100));
+        int skillW = (int)Math.Min(100, Math.Round(skill));
+        int skillMark = (int)Math.Min(100, Math.Round(wSkill));
+        int interviewW = (int)Math.Min(100, Math.Round(interview));
+        int interviewMark = (int)Math.Min(100, Math.Round(wInterview));
+
+        string verdict = delta >= 3
+            ? "Ce groupe est retenu plus souvent que la moyenne. Lisez en priorité les dossiers qui lui ressemblent."
+            : delta <= -3
+                ? "Ce groupe est retenu moins souvent que la moyenne. Avant d'écarter un dossier de ce groupe, vérifiez son entrevue et ses notes."
+                : "Ce groupe est retenu à peu près comme les autres. Il décrit votre bassin de candidatures, mais il ne doit pas décider seul.";
+
+        <div class="col-md-6 col-xl-3">
+            <div class="card card-body-pad group-card">
+                <div class="group-head">
+                    <div class="group-badge">@(k + 1)</div>
+                    <div class="group-share">@sharePct % des candidatures</div>
+                </div>
+                <div class="big-title">Groupe @(k + 1)</div>
+                <p class="explain" style="margin-top:6px;">
+                    Sur 100 dossiers de ce groupe, <b>@ratePct</b> ont été retenus.
+                    La moyenne de tous les dossiers est de @hirePct.
+                </p>
+
+                <div class="fact">
+                    <div class="fact-top"><span>Expérience moyenne</span><b>@exp.ToString("0.0", fr) ans</b></div>
+                    <div class="mini-track">
+                        <div class="mini-fill" style="width:@expW%;"></div>
+                        <span class="ref-mark" style="left:@expMark%;"></span>
+                    </div>
+                </div>
+                <div class="fact">
+                    <div class="fact-top"><span>Note moyenne en compétences</span><b>@skill.ToString("0", fr) / 100</b></div>
+                    <div class="mini-track">
+                        <div class="mini-fill" style="width:@skillW%;"></div>
+                        <span class="ref-mark" style="left:@skillMark%;"></span>
+                    </div>
+                </div>
+                <div class="fact">
+                    <div class="fact-top"><span>Note moyenne en entrevue</span><b>@interview.ToString("0", fr) / 100</b></div>
+                    <div class="mini-track">
+                        <div class="mini-fill" style="width:@interviewW%;"></div>
+                        <span class="ref-mark" style="left:@interviewMark%;"></span>
+                    </div>
+                </div>
+
+                <div class="use-box">@verdict</div>
+            </div>
+        </div>
+    }
+</div>
 
 @section Scripts {
-    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <script>
-        const d = @Html.Raw(Json.Serialize(chartData));
-
-        new Chart(document.getElementById('compareChart'), {
-            type: 'bar',
-            data: {
-                labels: d.compare.labels,
-                datasets: [{ label: 'Bonnes réponses (%)', data: d.compare.values }]
-            },
-            options: { scales: { y: { min: 0, max: 100 } }, plugins: { legend: { display: false } } }
+    (function () {
+        document.querySelectorAll('[data-count]').forEach(function (el) {
+            var target = parseInt(el.dataset.count, 10) || 0;
+            var start = performance.now();
+            var original = el.textContent;
+            el.textContent = '0';
+            function step(now) {
+                var p = Math.min((now - start) / 900, 1);
+                el.textContent = Math.round(target * (1 - Math.pow(1 - p, 3))).toLocaleString('fr-CA');
+                if (p < 1) requestAnimationFrame(step);
+                else el.textContent = original;
+            }
+            requestAnimationFrame(step);
         });
-
-        new Chart(document.getElementById('profileChart'), {
-            type: 'bar',
-            data: {
-                labels: d.profiles.labels,
-                datasets: [{ label: "Candidats embauchés (%)", data: d.profiles.hired }]
-            },
-            options: { scales: { y: { min: 0, max: 100 } }, plugins: { legend: { display: false } } }
-        });
+    })();
     </script>
 }

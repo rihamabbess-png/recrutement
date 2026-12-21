@@ -1,213 +1,356 @@
-@model JobApplication
+@model Recrutement.Models.JobApplication
 @{
-    ViewData["Title"] = "Candidature de " + Model.FullName;
-    var insight = (Recrutement.Services.CandidateInsight)ViewBag.Insight;
-
-    string Libelle(ApplicationStatus s) => s switch
+    ViewData["Title"] = "Dossier de " + Model.FullName;
+    var insight = ViewBag.Insight as Recrutement.Services.CandidateInsight;
+    var fr = new System.Globalization.CultureInfo("fr-CA");
+    string[] statuses = { "EnAnalyse", "Analysee", "Entrevue", "Retenue", "Refusee" };
+    string[] statusFr = { "En analyse", "Analysée", "En entrevue", "Retenue", "Refusée" };
+    string current = Model.Status.ToString();
+    string statusLabel = current switch
     {
-        ApplicationStatus.EnAnalyse => "En analyse",
-        ApplicationStatus.Analysee => "Analysée",
-        ApplicationStatus.Entrevue => "Entrevue",
-        ApplicationStatus.Retenue => "Retenue",
-        ApplicationStatus.Refusee => "Refusée",
-        _ => s.ToString()
+        "EnAnalyse" => "En analyse",
+        "Analysee" => "Analysée",
+        "Entrevue" => "En entrevue",
+        "Retenue" => "Retenue",
+        "Refusee" => "Refusée",
+        _ => current
+    };
+    bool ready = insight is { Ready: true, Hire: not null, Similar: not null, Group: not null, Salary: not null };
+    string Tone(int p) => p >= 70 ? "#17A36B" : p >= 40 ? "#E9873F" : "#E8548C";
+
+    // Libellés clairs pour les notes (le nom technique reste celui enregistré)
+    var noteFields = new (string Name, string Label, string Help, int Value)[]
+    {
+        ("skillScore", "Compétences pour le poste", "Connaissances et savoir-faire utiles pour ce travail, d'après le CV et les échanges.", Model.SkillScore ?? 50),
+        ("aptitudeTestScore", "Résultat au test de logique", "Score au test de raisonnement. Il mesure la capacité à comprendre un problème et à trouver la solution.", Model.AptitudeTestScore ?? 50),
+        ("technicalTestScore", "Résultat au test pratique", "Score obtenu à l'exercice lié au métier, comme une mise en situation ou un test de compétences.", Model.TechnicalTestScore ?? 50),
+        ("communicationScore", "Clarté de l'expression", "Facilité à expliquer ses idées, à l'écrit comme à l'oral, et à bien se faire comprendre.", Model.CommunicationScore ?? 50),
+        ("interviewScore", "Impression générale en entrevue", "Votre évaluation globale de la rencontre : motivation, attitude et qualité des réponses.", Model.InterviewScore ?? 50)
+    };
+
+    // Traduction des noms de la comparaison des notes
+    string PlainName(string n) => n switch
+    {
+        "Habileté" => "Compétences pour le poste",
+        "Test d'aptitude" => "Résultat au test de logique",
+        "Test technique" => "Résultat au test pratique",
+        "Communication" => "Clarté de l'expression",
+        "Entrevue" => "Impression générale en entrevue",
+        _ => n
     };
 }
 
-<div class="page-title d-flex justify-content-between align-items-center">
-    <h2 class="m-0">@Model.FullName</h2>
-    <a asp-action="Index" class="btn btn-outline-secondary">Retour</a>
+<style>
+    .kicker { font-size: 0.78rem; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: #9A93B0; }
+    .big-title { font-weight: 800; color: #2D1B69; font-size: 1.15rem; margin: 4px 0 2px; }
+    .explain { font-size: 0.85rem; color: #6F6890; line-height: 1.5; margin: 10px 0 0; }
+    .gauge { display: flex; justify-content: center; }
+    .pdots { display: flex; gap: 10px; justify-content: center; margin: 14px 0 4px; flex-wrap: wrap; }
+    .pdot { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 1.1rem; box-shadow: 0 8px 18px rgba(40, 50, 100, 0.15); }
+    .pdot.yes { background: #17A36B; }
+    .pdot.no { background: #E8548C; }
+    .legend-line { display: flex; gap: 16px; justify-content: center; font-size: 0.8rem; color: #6F6890; font-weight: 600; flex-wrap: wrap; }
+    .legend-line span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: var(--c); }
+    .cols { display: flex; align-items: flex-end; gap: 12px; height: 190px; margin-top: 12px; }
+    .col { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-end; height: 100%; }
+    .col .val { font-weight: 800; color: #2D1B69; font-size: 0.85rem; margin-bottom: 6px; }
+    .col .bar { width: 100%; max-width: 64px; border-radius: 14px 14px 6px 6px; background: #E6E0F2; }
+    .col.current .bar { background: linear-gradient(180deg, #F06A9B, #9B6CF0); box-shadow: 0 10px 20px rgba(155, 108, 240, 0.3); }
+    .col .lab { font-size: 0.75rem; color: #8E88A6; margin-top: 8px; text-align: center; font-weight: 600; }
+    .col.current .lab { color: #7B3FD0; font-weight: 800; }
+    .use-box { margin-top: 14px; padding: 12px 14px; border-radius: 16px; background: #FDF1F7; font-size: 0.85rem; color: #6A2F50; line-height: 1.5; }
+    .hbar { margin-top: 14px; }
+    .hbar-row { margin-bottom: 14px; }
+    .hbar-top { display: flex; justify-content: space-between; font-size: 0.85rem; font-weight: 700; color: #3A3355; }
+    .hbar-track { height: 16px; background: #F1EEF7; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .hbar-fill { height: 100%; border-radius: 999px; }
+    .score-row { margin-bottom: 14px; }
+    .score-name { font-weight: 700; color: #2D1B69; font-size: 0.88rem; display: flex; justify-content: space-between; gap: 12px; }
+    .score-line { height: 10px; background: #F1EEF7; border-radius: 999px; overflow: hidden; margin-top: 6px; }
+    .score-line + .score-line { margin-top: 5px; }
+    .score-fill { height: 100%; border-radius: 999px; }
+    .chip { display: inline-block; padding: 0.35em 0.8em; border-radius: 999px; background: #FDE7F1; color: #C23A72; font-weight: 700; font-size: 0.8rem; margin: 3px; }
+    .info-row { display: flex; justify-content: space-between; gap: 12px; padding: 0.55rem 0; border-bottom: 1px solid #F1EEF7; font-size: 0.9rem; }
+    .info-row:last-child { border-bottom: none; }
+    .info-row span:first-child { color: #8E88A6; }
+    .info-row span:last-child { font-weight: 700; color: #2D1B69; text-align: right; }
+    .range-row { margin-bottom: 16px; }
+    .range-row label { display: flex; justify-content: space-between; font-weight: 700; color: #3A3355; font-size: 0.9rem; margin-bottom: 4px; }
+    .range-row output { color: #7B3FD0; font-weight: 800; }
+    .range-help { font-size: 0.8rem; color: #8E88A6; line-height: 1.4; margin-top: 4px; }
+    input[type=range] { width: 100%; accent-color: #E8548C; }
+</style>
+
+<!-- En-tête -->
+<div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
+    <div>
+        <a asp-controller="Applications" asp-action="Index" class="small text-muted text-decoration-none">Retour aux candidatures</a>
+        <h1 class="hero-title mt-2">@Model.FullName</h1>
+        <p class="hero-sub mt-2">@(string.IsNullOrWhiteSpace(Model.CurrentTitle) ? "Titre non précisé" : Model.CurrentTitle) · Offre : @(Model.JobOffer?.Title ?? "non précisée")</p>
+    </div>
+    <span class="badge fs-6 px-3 py-2 @(current == "Retenue" ? "bg-success-subtle" : current == "Refusee" ? "bg-danger-subtle" : "bg-info-subtle")">@statusLabel</span>
 </div>
 
 <div class="row g-4">
+
+    <!-- Colonne gauche : informations et formulaires -->
     <div class="col-lg-5">
-        <div class="card">
-            <div class="card-body-pad">
-                <h5 class="mb-3">Informations</h5>
-                <p class="mb-1"><strong>Offre :</strong> @Model.JobOffer?.Title</p>
-                <p class="mb-1"><strong>Poste :</strong> @(Model.JobRole ?? "Non défini")</p>
-                <p class="mb-1"><strong>Courriel :</strong> <a href="mailto:@Model.Email">@Model.Email</a></p>
-                <p class="mb-1"><strong>Téléphone :</strong> @(Model.Phone ?? "Non fourni")</p>
-                <p class="mb-1"><strong>Titre actuel :</strong> @Model.CurrentTitle</p>
-                <p class="mb-1"><strong>Années d'expérience :</strong> @(Model.YearsExperience?.ToString() ?? "Non fourni")</p>
-                <p class="mb-1"><strong>Niveau d'études :</strong> @(Model.EducationLevel ?? "Non fourni")</p>
-                <p class="mb-1"><strong>Certifications :</strong> @(Model.CertificationsCount?.ToString() ?? "Non fourni")</p>
-                <p class="mb-1"><strong>Entreprises précédentes :</strong> @(Model.PreviousCompanies?.ToString() ?? "Non fourni")</p>
-                <p class="mb-1"><strong>Salaire attendu :</strong> @Model.ExpectedSalary.ToString("N0") $</p>
-                <p class="mb-1"><strong>Reçue le :</strong> @Model.SubmittedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm")</p>
-                <p class="mb-3"><strong>Statut :</strong> @Libelle(Model.Status)</p>
 
-                <a asp-action="Cv" asp-route-id="@Model.Id" target="_blank" class="btn btn-outline-secondary btn-sm">Ouvrir le CV</a>
+        <div class="card card-body-pad mb-4">
+            <h5 class="mb-3">Informations</h5>
+            <div class="info-row"><span>Courriel</span><span>@Model.Email</span></div>
+            <div class="info-row"><span>Téléphone</span><span>@Model.Phone</span></div>
+            <div class="info-row"><span>Années d'expérience</span><span>@(Model.YearsExperience?.ToString() ?? "Non précisé")</span></div>
+            <div class="info-row"><span>Niveau d'études</span><span>@(string.IsNullOrWhiteSpace(Model.EducationLevel) ? "Non précisé" : Model.EducationLevel)</span></div>
+            <div class="info-row"><span>Certifications</span><span>@Model.CertificationsCount</span></div>
+            <div class="info-row"><span>Entreprises précédentes</span><span>@Model.PreviousCompanies</span></div>
+            <div class="info-row"><span>Salaire demandé (par mois)</span><span>@Model.ExpectedSalary.ToString("N0", fr) $</span></div>
+            <div class="info-row"><span>Reçue le</span><span>@Model.SubmittedAt.ToString("d MMMM yyyy", fr)</span></div>
+            <div class="mt-3">
+                <a class="btn btn-outline-secondary btn-sm" asp-controller="Applications" asp-action="Cv" asp-route-id="@Model.Id">Ouvrir le CV (PDF)</a>
             </div>
         </div>
 
-        <div class="card">
-            <div class="card-body-pad">
-                <h5 class="mb-2">Notes du candidat</h5>
-                <p class="text-muted small">Entrez une note de 0 à 100 pour chaque étape.</p>
-                <form asp-action="SaveScores" asp-route-id="@Model.Id" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="row g-2">
-                        <div class="col-6">
-                            <label class="form-label">Habileté</label>
-                            <input name="skillScore" type="number" min="0" max="100" class="form-control" value="@Model.SkillScore" />
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label">Test d'aptitude</label>
-                            <input name="aptitudeTestScore" type="number" min="0" max="100" class="form-control" value="@Model.AptitudeTestScore" />
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label">Test technique</label>
-                            <input name="technicalTestScore" type="number" min="0" max="100" class="form-control" value="@Model.TechnicalTestScore" />
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label">Communication</label>
-                            <input name="communicationScore" type="number" min="0" max="100" class="form-control" value="@Model.CommunicationScore" />
-                        </div>
-                        <div class="col-6">
-                            <label class="form-label">Entrevue</label>
-                            <input name="interviewScore" type="number" min="0" max="100" class="form-control" value="@Model.InterviewScore" />
-                        </div>
+        <div class="card card-body-pad mb-4">
+            <h5 class="mb-1">Notes du candidat</h5>
+            <p class="explain mb-3">Déplacez chaque curseur de 0 (très faible) à 100 (excellent). Le chiffre à droite indique la note choisie.</p>
+            <form asp-controller="Applications" asp-action="SaveScores" asp-route-id="@Model.Id" method="post">
+                @foreach (var f in noteFields)
+                {
+                    <div class="range-row">
+                        <label><span>@f.Label</span><output>@f.Value</output></label>
+                        <input type="range" name="@f.Name" min="0" max="100" value="@f.Value" oninput="this.parentElement.querySelector('output').textContent=this.value" />
+                        <div class="range-help">@f.Help</div>
                     </div>
-                    <button type="submit" class="btn btn-primary mt-3">Enregistrer les notes</button>
-                </form>
-            </div>
+                }
+                <button class="btn btn-primary w-100" type="submit">Enregistrer les notes</button>
+            </form>
         </div>
 
-        <div class="card">
-            <div class="card-body-pad">
-                <h5 class="mb-3">Suivi RH</h5>
-                <form asp-action="Review" asp-route-id="@Model.Id" method="post">
-                    @Html.AntiForgeryToken()
-                    <div class="mb-3">
-                        <label class="form-label">Statut</label>
-                        <select name="status" class="form-select">
-                            @foreach (var s in Enum.GetValues<ApplicationStatus>())
-                            {
-                                <option value="@s" selected="@(s == Model.Status)">@Libelle(s)</option>
-                            }
-                        </select>
-                    </div>
-                    <div class="mb-3">
-                        <label class="form-label">Notes internes</label>
-                        <textarea name="hrNotes" class="form-control" rows="4">@Model.HrNotes</textarea>
-                    </div>
-                    <button type="submit" class="btn btn-primary">Enregistrer</button>
-                </form>
-            </div>
+        <div class="card card-body-pad mb-4">
+            <h5 class="mb-3">Suivi RH</h5>
+            <form asp-controller="Applications" asp-action="Review" asp-route-id="@Model.Id" method="post">
+                <div class="mb-3">
+                    <label class="form-label">Statut</label>
+                    <select class="form-select" name="status">
+                        @for (int i = 0; i < statuses.Length; i++)
+                        {
+                            <option value="@statuses[i]" selected="@(current == statuses[i])">@statusFr[i]</option>
+                        }
+                    </select>
+                </div>
+                <div class="mb-3">
+                    <label class="form-label">Notes du recruteur</label>
+                    <textarea class="form-control" name="hrNotes" rows="3">@Model.HrNotes</textarea>
+                </div>
+                <button class="btn btn-primary w-100" type="submit">Enregistrer le suivi</button>
+            </form>
+        </div>
+
+        <div class="card card-body-pad">
+            <h5 class="mb-1">Supprimer la candidature</h5>
+            <p class="explain mb-3">Cette action efface le dossier et son CV. Elle est définitive.</p>
+            <form asp-controller="Applications" asp-action="Delete" asp-route-id="@Model.Id" method="post"
+                  onsubmit="return confirm('Supprimer cette candidature et son CV ? Cette action est définitive.');">
+                <button type="submit" class="btn btn-outline-danger w-100">Supprimer cette candidature</button>
+            </form>
         </div>
     </div>
 
+    <!-- Colonne droite : repères en graphiques -->
     <div class="col-lg-7">
-        <div class="card">
-            <div class="card-body-pad">
-                <h5 class="mb-2">Résultats des modèles</h5>
-                <p class="text-muted small mb-3">
-                    Chaque modèle donne son propre avis, calculé à partir des données d'entraînement.
-                    Il ne remplace pas le jugement du recruteur.
-                </p>
 
-                @if (!insight.Ready)
-                {
-                    <p class="text-muted mb-0">
-                        Saisissez d'abord les notes suivantes : @string.Join(", ", insight.Missing).
-                    </p>
-                }
-                else
-                {
-                    @foreach (var m in insight.Models)
-                    {
-                        <div class="border rounded-3 p-3 mb-3">
-                            <div class="text-muted small fw-semibold mb-1">@m.ModelName</div>
-                            <div class="fs-5 fw-semibold mb-1">@m.Headline</div>
-                            <div class="mb-1">@m.Explanation</div>
-                            <div class="small text-muted">@m.Reliability</div>
-                        </div>
-                    }
-                }
-            </div>
-        </div>
-
-        @if (insight.Ready)
+        @if (!ready)
         {
-            <div class="card">
-                <div class="card-body-pad">
-                    <h5 class="mb-2">Comparaison note par note</h5>
-                    <p class="text-muted small mb-3">Moyennes des candidats embauchés dans les données.</p>
-                    <div class="table-responsive">
-                        <table class="table table-sm align-middle">
-                            <thead>
-                                <tr>
-                                    <th>Note</th>
-                                    <th>Ce candidat</th>
-                                    <th>Moyenne des embauchés</th>
-                                    <th>Position</th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                @foreach (var r in insight.Rows)
-                                {
-                                    <tr>
-                                        <td>@r.Name</td>
-                                        <td><strong>@r.CandidateScore</strong></td>
-                                        <td>@r.HiredAverage.ToString("F0")</td>
-                                        <td>@r.Verdict</td>
-                                    </tr>
-                                }
-                            </tbody>
-                        </table>
+            <div class="card card-body-pad mb-4">
+                <h5 class="mb-2">Repères à compléter</h5>
+                <p class="explain">Les repères s'affichent quand ces informations sont remplies :</p>
+                <div class="mt-2">
+                    @if (insight != null)
+                    {
+                        foreach (var m in insight.Missing)
+                        {
+                            <span class="chip">@m</span>
+                        }
+                    }
+                </div>
+            </div>
+        }
+        else
+        {
+            var hire = insight!.Hire!;
+            var similar = insight.Similar!;
+            var group = insight.Group!;
+            var salary = insight.Salary!;
+            int onTen = (int)Math.Round(hire.Reliability / 10.0);
+            decimal maxSalary = Math.Max(salary.Demanded, salary.Estimated);
+            int demandWidth = maxSalary == 0 ? 0 : (int)(salary.Demanded / maxSalary * 100);
+            int estimateWidth = maxSalary == 0 ? 0 : (int)(salary.Estimated / maxSalary * 100);
+
+            int groupNumber = Convert.ToInt32(group.Number);
+            int groupRate = (int)Math.Round(Convert.ToDouble(group.Rate));
+            int groupAverage = group.Rates.Count == 0 ? 0 : (int)Math.Round(group.Rates.Average());
+            int groupDelta = groupRate - groupAverage;
+            string groupVerdict = groupDelta >= 3
+                ? "Les candidats de ce groupe sont retenus plus souvent que la moyenne. Ce profil est un point positif, à regarder avec les notes du candidat."
+                : groupDelta <= -3
+                    ? "Les candidats de ce groupe sont retenus moins souvent que la moyenne. Vérifiez les notes et l'entrevue avant de décider."
+                    : "Les candidats de ce groupe sont retenus à peu près comme les autres. Ce repère ne doit pas décider seul : regardez les notes et l'entrevue.";
+
+            <div class="row g-4">
+
+                <!-- Chance d'embauche : jauge -->
+                <div class="col-md-6">
+                    <div class="card card-body-pad h-100">
+                        <div class="kicker">Chance d'embauche</div>
+                        <div class="gauge mt-2">
+                            <svg viewBox="0 0 200 118" width="240">
+                                <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="#EEEAF6" stroke-width="16" stroke-linecap="round" />
+                                <path d="M 20 100 A 80 80 0 0 1 180 100" fill="none" stroke="@Tone(hire.Percent)" stroke-width="16"
+                                      stroke-linecap="round" pathLength="100" stroke-dasharray="@hire.Percent 100" />
+                                <text x="100" y="92" text-anchor="middle" font-size="34" font-weight="800" fill="#2D1B69">@hire.Percent %</text>
+                            </svg>
+                        </div>
+                        <div class="text-center big-title">@hire.Level</div>
+                        <p class="explain">
+                            Parmi les anciens candidats au profil comparable, environ @hire.Percent candidats sur 100 ont été embauchés.
+                        </p>
+                        <p class="explain">
+                            Cet indicateur a donné la bonne réponse environ @onTen fois sur 10 sur les anciens dossiers.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Dossiers les plus proches : cercles -->
+                <div class="col-md-6">
+                    <div class="card card-body-pad h-100">
+                        <div class="kicker">Dossiers les plus proches</div>
+                        <div class="big-title">@similar.HiredCount sur @similar.Hired.Count ont été embauchés</div>
+                        <div class="pdots">
+                            @foreach (var h in similar.Hired)
+                            {
+                                <span class="pdot @(h ? "yes" : "no")"><i class="bi @(h ? "bi-check-lg" : "bi-x-lg")"></i></span>
+                            }
+                        </div>
+                        <div class="legend-line">
+                            <span style="--c:#17A36B">Embauché</span>
+                            <span style="--c:#E8548C">Non retenu</span>
+                        </div>
+                        <p class="explain">
+                            Ce sont les @similar.Hired.Count anciens dossiers qui ressemblent le plus à celui-ci.
+                            Chaque cercle représente un de ces dossiers.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Groupe de ce candidat : colonnes -->
+                <div class="col-md-6">
+                    <div class="card card-body-pad h-100">
+                        <div class="kicker">Groupe de ce candidat</div>
+                        <div class="big-title">Groupe @groupNumber sur @group.TotalGroups</div>
+                        <p class="explain" style="margin-top:6px;">
+                            Un groupe rassemble des dossiers qui ont une expérience et des notes proches.
+                            La colonne colorée montre le taux d'embauche de ce groupe, sur 100 dossiers.
+                        </p>
+                        <div class="cols">
+                            @for (int i = 0; i < group.Rates.Count; i++)
+                            {
+                                int r = group.Rates[i];
+                                <div class="col @(i + 1 == groupNumber ? "current" : "")">
+                                    <div class="val">@r</div>
+                                    <div class="bar" style="height:@((int)(Math.Max(r, 4) * 1.4))px;"></div>
+                                    <div class="lab">Groupe @(i + 1)</div>
+                                </div>
+                            }
+                        </div>
+                        <p class="explain">
+                            Moyenne des groupes : @groupAverage sur 100 ont été retenus.
+                        </p>
+                        <div class="use-box">@groupVerdict</div>
+                    </div>
+                </div>
+
+                <!-- Salaire : barres -->
+                <div class="col-md-6">
+                    <div class="card card-body-pad h-100">
+                        <div class="kicker">Salaire</div>
+                        <div class="hbar">
+                            <div class="hbar-row">
+                                <div class="hbar-top"><span>Demandé</span><span>@salary.Demanded.ToString("N0", fr) $ par année</span></div>
+                                <div class="hbar-track"><div class="hbar-fill" style="width:@demandWidth%; background:linear-gradient(90deg,#F06A9B,#9B6CF0);"></div></div>
+                            </div>
+                            <div class="hbar-row">
+                                <div class="hbar-top"><span>Estimé pour ce profil</span><span>@salary.Estimated.ToString("N0", fr) $ par année</span></div>
+                                <div class="hbar-track"><div class="hbar-fill" style="width:@estimateWidth%; background:#C9C2DA;"></div></div>
+                            </div>
+                        </div>
+                        <p class="explain">
+                            Le candidat demande 1 000 $ par mois, soit @salary.Demanded.ToString("N0", fr) $ par année.
+                            @if (salary.DiffPercent > 0)
+                            {
+                                <text>Cela dépasse l'estimation d'environ @salary.DiffPercent %.</text>
+                            }
+                            else if (salary.DiffPercent < 0)
+                            {
+                                <text>Cela est inférieur à l'estimation d'environ @(-salary.DiffPercent) %.</text>
+                            }
+                            else
+                            {
+                                <text>Cela correspond à l'estimation.</text>
+                            }
+                            L'estimation est peu précise : utilisez-la seulement comme repère.
+                        </p>
+                    </div>
+                </div>
+
+                <!-- Comparaison des notes -->
+                <div class="col-12">
+                    <div class="card card-body-pad">
+                        <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-3">
+                            <div>
+                                <div class="kicker">Comparaison des notes</div>
+                                <div class="big-title">Ce candidat face à la moyenne des candidats retenus</div>
+                            </div>
+                            <div class="legend-line">
+                                <span style="--c:#9B6CF0">Ce candidat</span>
+                                <span style="--c:#C9C2DA">Moyenne des retenus</span>
+                            </div>
+                        </div>
+                        @foreach (var row in insight.Scores)
+                        {
+                            <div class="score-row">
+                                <div class="score-name"><span>@PlainName(row.Name)</span><span>@row.Candidate / 100</span></div>
+                                <div class="score-line"><div class="score-fill" style="width:@row.Candidate%; background:linear-gradient(90deg,#F06A9B,#9B6CF0);"></div></div>
+                                <div class="score-line"><div class="score-fill" style="width:@((int)Math.Round(row.Average))%; background:#C9C2DA;"></div></div>
+                            </div>
+                        }
+                        <p class="explain">
+                            Une barre plus longue que la grise veut dire que ce candidat est au-dessus des candidats retenus sur ce critère.
+                        </p>
                     </div>
                 </div>
             </div>
         }
 
-        <div class="card">
-            <div class="card-body-pad">
-                <h5 class="mb-3">Analyse par l'IA (CV)</h5>
-
-                @if (Model.AiError is not null)
+        <!-- Analyse du CV -->
+        <div class="card card-body-pad mt-4">
+            <div class="kicker">Analyse du CV</div>
+            @if (!string.IsNullOrWhiteSpace(Model.AiSummary))
+            {
+                <p class="mt-2 mb-2">@Model.AiSummary</p>
+            }
+            @if (!string.IsNullOrWhiteSpace(Model.AiError))
+            {
+                <div class="alert alert-warning mt-2 mb-2">@Model.AiError</div>
+            }
+            <div class="d-flex gap-2 flex-wrap mt-3">
+                <form asp-controller="Applications" asp-action="Analyze" asp-route-id="@Model.Id" method="post">
+                    <button class="btn btn-primary" type="submit">Analyser le CV</button>
+                </form>
+                @if (!string.IsNullOrWhiteSpace(Model.AiError))
                 {
-                    <div class="alert alert-danger">
-                        L'analyse n'a pas fonctionné : @Model.AiError
-                    </div>
-                    <form asp-action="Retry" asp-route-id="@Model.Id" method="post" class="d-inline">
-                        @Html.AntiForgeryToken()
-                        <button type="submit" class="btn btn-outline-secondary btn-sm">Relancer l'analyse</button>
-                    </form>
-                }
-                else if (Model.AiScore is null)
-                {
-                    <p class="text-muted">Le CV n'a pas encore été analysé.</p>
-                    <form asp-action="Analyze" asp-route-id="@Model.Id" method="post">
-                        @Html.AntiForgeryToken()
-                        <button type="submit" class="btn btn-primary">Analyser le CV</button>
-                    </form>
-                }
-                else
-                {
-                    <div class="d-flex gap-2 align-items-center mb-3">
-                        <span class="badge bg-primary fs-6">Score : @Model.AiScore / 100</span>
-                        @if (Model.AiBudgetFit == true)
-                        {
-                            <span class="badge bg-success">Dans le budget</span>
-                        }
-                        else if (Model.AiBudgetFit == false)
-                        {
-                            <span class="badge bg-warning text-dark">Hors budget</span>
-                        }
-                    </div>
-
-                    <p>@Model.AiSummary</p>
-
-                    <h6 class="text-muted mt-4">Critères respectés</h6>
-                    <p style="white-space: pre-line">@Model.AiCriteriaMet</p>
-
-                    <h6 class="text-muted mt-4">Critères manquants</h6>
-                    <p style="white-space: pre-line">@Model.AiCriteriaMissing</p>
-
-                    <form asp-action="Analyze" asp-route-id="@Model.Id" method="post" class="mt-3">
-                        @Html.AntiForgeryToken()
-                        <button type="submit" class="btn btn-outline-secondary btn-sm">Refaire l'analyse</button>
+                    <form asp-controller="Applications" asp-action="Retry" asp-route-id="@Model.Id" method="post">
+                        <button class="btn btn-outline-secondary" type="submit">Réessayer</button>
                     </form>
                 }
             </div>

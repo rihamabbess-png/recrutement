@@ -1,18 +1,34 @@
 @model JobOffer
 @{
     ViewData["Title"] = Model.Title;
+    bool hasApplications = Model.Applications.Count > 0;
 }
 
 <div class="d-flex justify-content-between align-items-center page-title">
     <h2 class="m-0">@Model.Title</h2>
-    @if (Model.IsOpen)
-    {
-        <form asp-action="Close" asp-route-id="@Model.Id" method="post"
-              onsubmit="return confirm('Fermer cette offre ? Les candidats ne pourront plus postuler.');">
-            <button type="submit" class="btn btn-outline-danger">Fermer l'offre</button>
+    <div class="d-flex gap-2">
+        @if (Model.IsOpen)
+        {
+            <form asp-action="Close" asp-route-id="@Model.Id" method="post"
+                  onsubmit="return confirm('Fermer cette offre ? Les candidats ne pourront plus postuler.');">
+                <button type="submit" class="btn btn-outline-danger">Fermer l'offre</button>
+            </form>
+        }
+        <form asp-action="Delete" asp-route-id="@Model.Id" method="post"
+              onsubmit="return confirm('Supprimer cette offre ? Cette action est définitive.');">
+            <button type="submit" class="btn btn-danger"
+                    disabled="@hasApplications"
+                    title="@(hasApplications ? "Supprimez d'abord les candidatures de cette offre" : "Supprimer l'offre")">
+                Supprimer l'offre
+            </button>
         </form>
-    }
+    </div>
 </div>
+
+@if (TempData["Error"] is string error)
+{
+    <div class="alert alert-danger">@error</div>
+}
 
 <div class="card">
     <div class="card-body-pad">
@@ -80,6 +96,13 @@
             }
             </tbody>
         </table>
+
+        @if (hasApplications)
+        {
+            <p class="text-muted small mt-3 mb-0">
+                Pour supprimer cette offre, supprimez d'abord ses candidatures.
+            </p>
+        }
     </div>
 </div>
 
